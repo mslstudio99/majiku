@@ -277,7 +277,25 @@ class MytubeFeedViewModel extends ChangeNotifier {
     await _loadSubtitlePreferences(userCountry);
     await _loadAudioPreferences(userCountry);
     await _loadNetworkPreferences();
+
+    // [KUNCI PRESISI]: Ditunggu (await) agar seluruh data Like & Save user siap di RAM sebelum video pertama diputar
+    await _preloadUserInteractions(userId);
+
     await _startFeedStream();
+  }
+
+  // --- [HEMAT BIAYA]: 1X BATCH LOAD RIWAYAT INTERAKSI PENGGUNA KE RAM ---
+  Future<void> _preloadUserInteractions(String userId) async {
+    if (userId.isEmpty) return;
+    try {
+      final results = await Future.wait([
+        _service.getUserLikedVideoIds(userId),
+        _service.getUserSavedVideoIds(userId),
+      ]);
+      _likedVideoIds.addAll(results[0]);
+      _savedVideoIds.addAll(results[1]);
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> _loadNetworkPreferences() async {
@@ -449,6 +467,11 @@ class MytubeFeedViewModel extends ChangeNotifier {
             _precacheAdjacentVideos(targetInitialIndex);
             _syncActiveSubtitleForCurrentVideo(targetInitialIndex);
             _syncDubbingAudioForCurrentVideo(targetInitialIndex);
+
+            // [STATUS VIDEO PERTAMA]: Segera sinkronkan status interaksi video awal
+            if (targetInitialIndex < currentFiltered.length) {
+              checkInitialInteractionStatus(currentFiltered[targetInitialIndex].id);
+            }
           });
         }
       }
@@ -1670,7 +1693,12 @@ class MytubeFeedViewModel extends ChangeNotifier {
 //No ke-6....................................................................//
 //USER SOCIAL INTERACTIONS WITH TASTE PROFILE SIGNAL INTEGRATION             //
   Future<void> checkInitialInteractionStatus(String videoId) async {
-    if (_currentUserId == null || _currentUserId!.isEmpty) return;
+    if (_currentUserId == null || _currentUserId!.isEmpty || videoId.isEmpty) return;
+
+    // [HEMAT BIAYA & SUPER CEPAT]: Jika sudah ada di RAM (dari preload), lewati query Firestore (0 Read!)
+    if (_likedVideoIds.contains(videoId) && _savedVideoIds.contains(videoId)) {
+      return;
+    }
 
     String? channelId;
     String? uploaderEmail;
@@ -1684,23 +1712,35 @@ class MytubeFeedViewModel extends ChangeNotifier {
       videoType = vid.videoType;
     } catch (_) {}
 
-    final isLiked = await _service.checkIsVideoLiked(
-      videoId: videoId,
-      userId: _currentUserId!,
-      channelId: channelId,
-      uploaderEmail: uploaderEmail,
-      uploaderId: uploaderId,
-      videoType: videoType,
-    );
-    if (isLiked) {
+    final bool needCheckLike = !_likedVideoIds.contains(videoId);
+    final bool needCheckSave = !_savedVideoIds.contains(videoId);
+
+    // Jalankan pemeriksaan secara paralel untuk efisiensi
+    final results = await Future.wait([
+      if (needCheckLike)
+        _service.checkIsVideoLiked(
+          videoId: videoId,
+          userId: _currentUserId!,
+          channelId: channelId,
+          uploaderEmail: uploaderEmail,
+          uploaderId: uploaderId,
+          videoType: videoType,
+        )
+      else
+        Future.value(true),
+      if (needCheckSave)
+        _service.checkIsVideoSaved(
+          videoId: videoId,
+          userId: _currentUserId!,
+        )
+      else
+        Future.value(true),
+    ]);
+
+    if (results[0]) {
       _likedVideoIds.add(videoId);
     }
-
-    final isSaved = await _service.checkIsVideoSaved(
-      videoId: videoId,
-      userId: _currentUserId!,
-    );
-    if (isSaved) {
+    if (results[1]) {
       _savedVideoIds.add(videoId);
     }
     notifyListeners();

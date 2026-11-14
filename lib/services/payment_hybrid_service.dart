@@ -106,8 +106,8 @@ class PaymentHybridService {
   }
 //Akhir Blok 3........................................................................................//
 
-//No ke-4: EKSEKUSI PEMBAYARAN (DUITKU, GOOGLE PLAY & NOWPAYMENTS)....................................//
-//Sub-judul: Alur pemicu transaksi Web (Duitku & NOWPayments) dan Android (Google Play)...............//
+//No ke-4: EKSEKUSI PEMBAYARAN (DUITKU, GOOGLE PLAY, NOWPAYMENTS & PAYPAL)...........................//
+//Sub-judul: Alur pemicu transaksi Web (Duitku, NOWPayments & PayPal) dan Android (Google Play)......//
   
   // --- JALUR PEMBAYARAN: DUITKU (WEB - CLOUD RUN GEN 2 DIRECT) ---
   Future<void> payWithDuitku({
@@ -156,6 +156,34 @@ class PaymentHybridService {
 
     if (paymentUrl == null) {
       throw Exception("Payment URL tidak diterima dari server NOWPayments.");
+    }
+
+    final uri = Uri.parse(paymentUrl);
+    if (!await launchUrl(uri, webOnlyWindowName: '_blank')) {
+      throw Exception('Tidak dapat membuka URL: $paymentUrl');
+    }
+
+    return merchantOrderId;
+  }
+
+  // --- JALUR PEMBAYARAN: PAYPAL (WEB / REST API V2 ORDERS) ---
+  Future<String?> payWithPayPal({
+    required String packageId,
+    required int quantity,
+  }) async {
+    final callable = FirebaseFunctions.instanceFor(region: "asia-southeast2")
+        .httpsCallable('createPayPalTransaction');
+
+    final result = await callable.call<Map<String, dynamic>>({
+      'packageId': packageId,
+      'quantity': quantity,
+    });
+
+    final paymentUrl = result.data['paymentUrl'] as String?;
+    final merchantOrderId = result.data['merchantOrderId'] as String?;
+
+    if (paymentUrl == null) {
+      throw Exception("Payment URL tidak diterima dari server PayPal.");
     }
 
     final uri = Uri.parse(paymentUrl);

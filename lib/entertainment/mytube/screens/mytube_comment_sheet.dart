@@ -1,6 +1,7 @@
 //============================================================================//
 // DIREKTORI: lib/entertainment/mytube/screens/                              //
 // FILE: MYTUBE_COMMENT_SHEET.DART                                           //
+// MODAL LEMBAR KOMENTAR REAL-TIME MYTUBE (DUKUNGAN CHANNEL ID ABADI)       //
 //============================================================================//
 
 //No ke-1....................................................................//
@@ -18,6 +19,12 @@ class MytubeCommentSheet extends StatefulWidget {
   final String currentUserName;
   final String currentUserAvatar;
   final bool isCurrentUserAdmin;
+  
+  // [JANGKAR ABADI]: Relasi Saluran agar Query & Penulisan Tepat Sasaran
+  final String? channelId;
+  final String? uploaderEmail;
+  final String? uploaderId;
+  final String videoType;
 
   const MytubeCommentSheet({
     super.key,
@@ -26,6 +33,10 @@ class MytubeCommentSheet extends StatefulWidget {
     required this.currentUserName,
     required this.currentUserAvatar,
     this.isCurrentUserAdmin = false,
+    this.channelId,
+    this.uploaderEmail,
+    this.uploaderId,
+    this.videoType = 'SHORT',
   });
 
   static void show(
@@ -35,6 +46,10 @@ class MytubeCommentSheet extends StatefulWidget {
     required String currentUserName,
     required String currentUserAvatar,
     bool isCurrentUserAdmin = false,
+    String? channelId,
+    String? uploaderEmail,
+    String? uploaderId,
+    String videoType = 'SHORT',
   }) {
     showModalBottomSheet(
       context: context,
@@ -46,6 +61,10 @@ class MytubeCommentSheet extends StatefulWidget {
         currentUserName: currentUserName,
         currentUserAvatar: currentUserAvatar,
         isCurrentUserAdmin: isCurrentUserAdmin,
+        channelId: channelId,
+        uploaderEmail: uploaderEmail,
+        uploaderId: uploaderId,
+        videoType: videoType,
       ),
     );
   }
@@ -70,7 +89,7 @@ class _MytubeCommentSheetState extends State<MytubeCommentSheet> {
 //............................................................................//
 
 //No ke-4....................................................................//
-//COMMENT SUBMISSION LOGIC                                                   //
+//COMMENT SUBMISSION LOGIC (DENGAN RESOLVER CHANNEL ID ABADI)                //
   Future<void> _submitComment() async {
     final text = _commentController.text.trim();
     if (text.isEmpty || _isSending) return;
@@ -96,9 +115,14 @@ class _MytubeCommentSheetState extends State<MytubeCommentSheet> {
         createdAt: DateTime.now(),
       );
 
+      // Teruskan channelId, uploaderEmail, dan videoType agar addComment menemukan dokumennya
       await _service.addComment(
         videoId: widget.videoId,
         comment: newComment,
+        channelId: widget.channelId,
+        uploaderEmail: widget.uploaderEmail,
+        uploaderId: widget.uploaderId,
+        videoType: widget.videoType,
       );
 
       _commentController.clear();
@@ -167,10 +191,16 @@ class _MytubeCommentSheetState extends State<MytubeCommentSheet> {
           ),
           const Divider(color: Colors.white12, height: 1),
 
-          // List Komentar Realtime
+          // List Komentar Realtime (Mengalir langsung lewat channelId abadi)
           Expanded(
             child: StreamBuilder<List<CommentMytubeModel>>(
-              stream: _service.getCommentsStream(widget.videoId),
+              stream: _service.getCommentsStream(
+                widget.videoId,
+                channelId: widget.channelId,
+                uploaderEmail: widget.uploaderEmail,
+                uploaderId: widget.uploaderId,
+                videoType: widget.videoType,
+              ),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(

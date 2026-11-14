@@ -273,6 +273,43 @@ Raw Error: $error
     }
   }
 
+  // --- [LOGIKA BACKEND: WEB (PAYPAL REST API V2)] ---
+  Future<void> _handlePaymentPayPal(String packageId) async {
+    if (_isLoading) return;
+
+    setState(() => _isLoading = true);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    );
+
+    try {
+      final merchantOrderId = await PaymentHybridService().payWithPayPal(
+        packageId: packageId,
+        quantity: 1,
+      );
+
+      if (mounted) Navigator.of(context).pop();
+
+      // [PELACAKAN TRANSAKSI SENTRAL REAL-TIME]
+      if (merchantOrderId != null && mounted) {
+        _showWaitingPaymentDialog(merchantOrderId);
+      }
+    } catch (e) {
+      if (mounted) {
+        if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+        _showDetailedErrorDialog(
+          title: 'Kendala Transaksi PayPal',
+          error: e,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   /// Dialog Realtime Pelacakan Koleksi 'transactions' di Firestore
   void _showWaitingPaymentDialog(String orderId) {
     final currentLocale = ref.read(appLanguageProvider);
@@ -424,7 +461,7 @@ Raw Error: $error
     }
   }
 
-  // --- [UI BOTTOM SHEET GATEWAY SELECTOR (DUITKU VS NOWPAYMENTS)] ---
+  // --- [UI BOTTOM SHEET GATEWAY SELECTOR (DUITKU, NOWPAYMENTS & PAYPAL)] ---
   Future<void> _showPaymentGatewaySelectorWeb(String packageId, String packageTitle, bool isIndo) async {
     String t(String en, String id) => isIndo ? id : en;
 
@@ -517,6 +554,35 @@ Raw Error: $error
                     _handlePaymentNowPayments(packageId);
                   },
                 ),
+
+                const SizedBox(height: 6),
+
+                // Opsi 3: PayPal (Credit / Debit Cards USD)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  leading: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.blueAccent.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.payment, color: Colors.blueAccent),
+                  ),
+                  title: Text(
+                    t("PayPal & Credit Cards (USD)", "PayPal & Kartu Internasional (USD)"),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                  subtitle: Text(
+                    t("PayPal, Visa, Mastercard", "PayPal, Visa, Mastercard"),
+                    style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.arrow_forward_ios, color: Colors.white38, size: 16),
+                  onTap: () {
+                    Navigator.of(bContext).pop();
+                    _handlePaymentPayPal(packageId);
+                  },
+                ),
+
                 const SizedBox(height: 12),
               ],
             ),

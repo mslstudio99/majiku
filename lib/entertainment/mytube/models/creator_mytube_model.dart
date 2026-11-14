@@ -38,6 +38,7 @@ class CreatorMytubeModel {
   final String instagramHandle; // Backward compatibility
 
   final bool isVerified;
+  final int totalFollowers; // [BARU]: Sinkronisasi Jumlah Pengikut Saluran Real-time
   final int totalVideos;
   final int totalViews;
   final DateTime? createdAt; // [TANGGAL RESMI]: Kapan channel ini pertama kali dibuat
@@ -65,6 +66,7 @@ class CreatorMytubeModel {
     this.websiteUrl = '',
     this.instagramHandle = '',
     this.isVerified = true,
+    this.totalFollowers = 0,
     this.totalVideos = 0,
     this.totalViews = 0,
     this.createdAt,
@@ -108,6 +110,7 @@ class CreatorMytubeModel {
       websiteUrl: map['website_url'] as String? ?? '',
       instagramHandle: map['instagram_handle'] as String? ?? '',
       isVerified: map['is_verified'] as bool? ?? true,
+      totalFollowers: (map['total_followers'] as num?)?.toInt() ?? 0,
       totalVideos: (map['total_videos'] as num?)?.toInt() ?? 0,
       totalViews: (map['total_views'] as num?)?.toInt() ?? 0,
       createdAt: (map['created_at'] as Timestamp?)?.toDate(),
@@ -135,6 +138,7 @@ class CreatorMytubeModel {
       handle: cleanHandle.isNotEmpty ? '@$cleanHandle' : '',
       avatarUrl: defaultAvatar,
       isVerified: true,
+      totalFollowers: 0,
       createdAt: DateTime.now(),
     );
   }
@@ -166,6 +170,7 @@ class CreatorMytubeModel {
       'website_url': websiteUrl.isNotEmpty ? websiteUrl : otherUrl,
       'instagram_handle': instagramHandle,
       'is_verified': isVerified,
+      'total_followers': totalFollowers,
       'total_videos': totalVideos,
       'total_views': totalViews,
       'created_at': createdAt != null ? Timestamp.fromDate(createdAt!) : FieldValue.serverTimestamp(),
@@ -195,6 +200,7 @@ class CreatorMytubeModel {
     String? websiteUrl,
     String? instagramHandle,
     bool? isVerified,
+    int? totalFollowers,
     int? totalVideos,
     int? totalViews,
     DateTime? createdAt,
@@ -222,6 +228,7 @@ class CreatorMytubeModel {
       websiteUrl: websiteUrl ?? this.websiteUrl,
       instagramHandle: instagramHandle ?? this.instagramHandle,
       isVerified: isVerified ?? this.isVerified,
+      totalFollowers: totalFollowers ?? this.totalFollowers,
       totalVideos: totalVideos ?? this.totalVideos,
       totalViews: totalViews ?? this.totalViews,
       createdAt: createdAt ?? this.createdAt,

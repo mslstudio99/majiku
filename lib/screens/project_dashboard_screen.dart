@@ -13,8 +13,10 @@ import 'package:url_launcher/url_launcher.dart';
 // --- [CONFIG] Provider Bahasa ---
 import '../providers/config_provider.dart';
 
-// --- [ENTERTAINMENT] Impor Layar Mytube ---
+// --- [ENTERTAINMENT] Impor Layar Mytube & Marketplace ---
 import '../entertainment/mytube/screens/mytube_home_screen.dart';
+import '../entertainment/marketplace/screens/marketplace_home_screen.dart'; // [BARU]: Beranda Marketplace
+import '../entertainment/mytube/services/mytube_ad_service.dart'; // [BARU]: Pemicu Iklan Pembuka MyTube
 
 // --- [BARU] Impor Layar Generator (Menu Utama) ---
 import '../screens_naraku/generator_konten_short_screen.dart'; // Narrative
@@ -58,10 +60,11 @@ import 'user_rate_us_screen.dart';
 
 // --- [BARU] Impor Tema Dark Modern ---
 import '../theme/app_theme.dart';
+import 'package:flutter/foundation.dart';
 //............................................................................//
 
 //No ke-2....................................................................//
-//STATEFUL WIDGET DASHBOARD & HELPER                                         //
+//STATEFUL WIDGET DASHBOARD & HELPER (SMOOTH GATEKEEPER & STABILIZER)        //
 class ProjectDashboardScreen extends ConsumerStatefulWidget {
   const ProjectDashboardScreen({super.key});
 
@@ -69,13 +72,35 @@ class ProjectDashboardScreen extends ConsumerStatefulWidget {
   ConsumerState<ProjectDashboardScreen> createState() => _ProjectDashboardScreenState();
 }
 
-class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen> {
+class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
+    with SingleTickerProviderStateMixin {
   bool _imagesPrecached = false;
   bool _isNavigating = false; // [PENGAMAN MULTI-TAP / RAPID NAVIGATION LOCK]
+
+  // [STABILIZER GATEKEEPER]: Mengeliminasi 2x kedipan & menyiapkan tampilan matang
+  bool _isStabilized = false;
+  int _loginSessionId = 0; // [KUNCI ANTI CRASH]: Menjamin tidak ada tabrakan key saat relogin
+  AnimationController? _pulseController;
+  Animation<double>? _pulseAnimation;
 
   @override
   void initState() {
     super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat(reverse: true);
+
+    _pulseAnimation = CurvedAnimation(
+      parent: _pulseController!,
+      curve: Curves.easeInOut,
+    );
+
+    // Kunci stabilisasi awal (1.2 detik cukup untuk decode gambar & sync snapshot)
+    _isStabilized = false;
+    Future.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted) setState(() => _isStabilized = true);
+    });
   }
 
   // --- [PRE-CACHE ASSET IMAGES: HILANGKAN KEDIPAN & JITTER LAYAR] ---
@@ -90,6 +115,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
   void _precacheDashboardImages() {
     const assetNames = [
+      // 'assets/tombol-dashboard/marketplace.png', // [SEMENTARA DI-OFF-KAN UNTUK DEPLOY]
       'assets/tombol-dashboard/mytube.png',
       'assets/tombol-dashboard/narrative.png',
       'assets/tombol-dashboard/vstorimotion.png',
@@ -105,6 +131,12 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     for (final path in assetNames) {
       precacheImage(AssetImage(path), context);
     }
+  }
+
+  @override
+  void dispose() {
+    _pulseController?.dispose();
+    super.dispose();
   }
 
   // --- [HELPER] Navigasi dengan Navigation Lock (Bebas Tabrakan Rute) ---
@@ -143,6 +175,20 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 //BUILD METHOD UTAMA & STRUKTUR LAYOUT (SMOOTH TRANSITION & ZERO FLICKER)    //
   @override
   Widget build(BuildContext context) {
+    // [LISTENER AMAN]: Pindahkan deteksi relogin ke listener Riverpod
+    ref.listen(firestoreUserProvider, (previous, next) {
+      final oldUid = previous?.value?.uid;
+      final newUid = next.value?.uid;
+
+      if (newUid != null && newUid.isNotEmpty && oldUid != newUid) {
+        _loginSessionId++;
+        setState(() => _isStabilized = false);
+        Future.delayed(const Duration(milliseconds: 1200), () {
+          if (mounted) setState(() => _isStabilized = true);
+        });
+      }
+    });
+
     final userAsyncValue = ref.watch(firestoreUserProvider);
     final currentLocale = ref.watch(appLanguageProvider);
     final isIndo = currentLocale.languageCode == 'id';
@@ -151,46 +197,18 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
     return Theme(
       data: AppTheme.darkTheme,
-      // [TRANSISI SATU PINTU]: Mengeliminasi 2x kedipan dengan menunggu data akun & aset siap
+      // [TRANSISI SATU PINTU]: Mengeliminasi 2x kedipan dengan stabilizer gatekeeper
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 350),
+        duration: const Duration(milliseconds: 400),
         switchInCurve: Curves.easeInOut,
         switchOutCurve: Curves.easeInOut,
         child: userAsyncValue.when(
-          // 1. Layar Loading Awal Elegan (Gelap & Tenang tanpa elemen kaget)
-          loading: () => Scaffold(
-            key: const ValueKey('dashboard_initial_loading'),
-            backgroundColor: const Color(0xFF121212),
-            body: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(
-                    width: 38,
-                    height: 38,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 3.0,
-                      color: Colors.amberAccent,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    t('Loading Majiku...', 'Memuat Majiku...'),
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w500,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          // 1. Loading Awal: Tampilkan Layar Transisi Futuristik Terpusat
+          loading: () => _buildModernTransitionScreen(t, isIndo, 'loading_$_loginSessionId'),
 
           // 2. Layar Error jika data pengguna gagal diambil
           error: (error, _) => Scaffold(
-            key: const ValueKey('dashboard_error_state'),
+            key: ValueKey('dashboard_error_$_loginSessionId'),
             backgroundColor: const Color(0xFF121212),
             body: Center(
               child: Padding(
@@ -211,10 +229,13 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
             ),
           ),
 
-          // 3. Tampilan Dasbor Utama (Muncul Melarut Halus Bersama Semua Data yang Sudah Matang)
+          // 3. Tampilan Dasbor Utama (Hanya Muncul Saat SUDAH STABIL & Data Matang)
           data: (user) {
+            if (!_isStabilized && user.uid.isNotEmpty) {
+              return _buildModernTransitionScreen(t, isIndo, 'transition_${user.uid}_$_loginSessionId');
+            }
+
             return Scaffold(
-              key: const ValueKey('dashboard_loaded_view'),
               appBar: AppBar(
                 title: const SizedBox.shrink(),
                 
@@ -339,9 +360,9 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // --- 1. HEADER ENTERTAINMENT & GRID (PALING ATAS) ---
+                        // --- 1. HEADER ENTERTAINMENT & MARKET & GRID (PALING ATAS) ---
                         Text(
-                          t('Entertainment', 'Hiburan'),
+                          t('Entertainment & Market', 'Entertainment & Market'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
@@ -476,27 +497,169 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
       ),
     );
   }
+
+  // --- [BARU]: LAYAR TRANSISI FUTURISTIK MAJIKU AI STUDIO (SMOOTH & ZERO FLICKER) ---
+  Widget _buildModernTransitionScreen(
+    String Function(String, String) t,
+    bool isIndo,
+    String keySuffix,
+  ) {
+    return Scaffold(
+      key: ValueKey('transition_screen_$keySuffix'),
+      backgroundColor: const Color(0xFF0C0C10),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 1. Latar Belakang Gradasi Deep Space
+          Container(
+            decoration: const BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment.center,
+                radius: 1.1,
+                colors: [
+                  Color(0xFF1E1A2E),
+                  Color(0xFF0D0D12),
+                  Color(0xFF070709),
+                ],
+              ),
+            ),
+          ),
+
+          // 2. Elemen Inti Tengah: Glowing Neon Pulse & Typography
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedBuilder(
+                  animation: _pulseAnimation ?? const AlwaysStoppedAnimation(1.0),
+                  builder: (context, child) {
+                    final scale = 1.0 + ((_pulseAnimation?.value ?? 0.5) * 0.08);
+                    final glowRadius = 16.0 + ((_pulseAnimation?.value ?? 0.5) * 20.0);
+
+                    return Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        width: 86,
+                        height: 86,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: const Color(0xFF161522),
+                          border: Border.all(
+                            color: Colors.amberAccent.withOpacity(0.8),
+                            width: 2.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.amberAccent.withOpacity(0.35),
+                              blurRadius: glowRadius,
+                              spreadRadius: 2,
+                            ),
+                            BoxShadow(
+                              color: Colors.cyanAccent.withOpacity(0.2),
+                              blurRadius: glowRadius * 1.5,
+                              spreadRadius: 1,
+                            ),
+                          ],
+                        ),
+                        child: const Center(
+                          child: Icon(
+                            Icons.auto_awesome_rounded,
+                            color: Colors.amberAccent,
+                            size: 42,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 28),
+
+                ShaderMask(
+                  shaderCallback: (bounds) => const LinearGradient(
+                    colors: [Colors.amberAccent, Colors.orangeAccent, Colors.cyanAccent],
+                  ).createShader(bounds),
+                  child: const Text(
+                    'MAJIKU AI STUDIO',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 2.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+
+                Text(
+                  t('Synchronizing AI Studio & Assets...', 'Menyiapkan Studio AI & Aset...'),
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.65),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.6,
+                  ),
+                ),
+                const SizedBox(height: 24),
+
+                SizedBox(
+                  width: 140,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      minHeight: 2.5,
+                      backgroundColor: Colors.white10,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        Colors.amberAccent.withOpacity(0.85),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 //............................................................................//
 
 //No ke-4....................................................................//
-//WIDGET BUILDER UNTUK GRID MENU (DILENGKAPI FRAMEBUILDER FADE-IN GAMBAR)    //
+//WIDGET BUILDER UNTUK GRID MENU (RESPONSIF: WEB 5 KOLOM, ANDROID 3 KOLOM)   //
 
-  // --- 0. Grid Entertainment (Baris Paling Atas) ---
+  // --- 0. Grid Entertainment & Market (Baris Paling Atas) ---
   Widget _buildEntertainmentButtonsGrid() {
+    final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
+    final int crossAxisCount = isWebWide ? 5 : 3;
+    final double crossSpacing = isWebWide ? 14.0 : 20.0;
+    final double mainSpacing = isWebWide ? 16.0 : 32.0;
+    final double aspectRatio = isWebWide ? 1.0 : 0.90;
+
     final List<Map<String, dynamic>> entertainmentItems = [
-      // [PINTU MASUK MYTUBE]: Sekarang langsung membuka Beranda Katalog MyTube (MytubeHomeScreen)
-      {'img': 'mytube.png', 'title': 'SHORT VIDEO', 'action': () => _navigateTo(const MytubeHomeScreen())},
+      // [DISEMBUNYIKAN SEMENTARA UNTUK DEPLOY - BISA DIAKTIFKAN KEMBALI KAPAN SAJA DENGAN HAPUS TANDA //]:
+      // {'img': 'marketplace.png', 'title': 'MARKETPLACE', 'action': () => _navigateTo(const MarketplaceHomeScreen())},
+      
+      // [PINTU MASUK MYTUBE]: Iklan pembuka diawal -> navigasi ke Beranda Mytube
+      {
+        'img': 'mytube.png',
+        'title': 'SHORT VIDEO',
+        'action': () {
+          MytubeAdService.instance.showInitialOpeningAd(
+            onProceed: () => _navigateTo(const MytubeHomeScreen()),
+          );
+        },
+      },
+      // [DAILY QUOTES]
       {'img': 'daily_quotes.png', 'title': 'DAILY QUOTES', 'action': () => _navigateTo(const FreeDailyQuotesScreen())},
     ];
 
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 20.0, 
-        mainAxisSpacing: 32.0,  
-        childAspectRatio: 0.90, 
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: crossSpacing, 
+        mainAxisSpacing: mainSpacing,  
+        childAspectRatio: aspectRatio, 
       ),
       itemCount: entertainmentItems.length,
       itemBuilder: (context, index) {
@@ -517,6 +680,12 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
   // --- 1. Grid Image Utama (Baris Kedua - Buat Proyek) ---
   Widget _buildImageButtonsGrid() {
+    final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
+    final int crossAxisCount = isWebWide ? 5 : 3;
+    final double crossSpacing = isWebWide ? 14.0 : 20.0;
+    final double mainSpacing = isWebWide ? 16.0 : 32.0;
+    final double aspectRatio = isWebWide ? 1.0 : 0.90;
+
     final List<Map<String, dynamic>> menuItems = [
       {'img': 'narrative.png', 'title': 'NARRATIVE', 'action': () => _navigateTo(GeneratorKontenShortScreen())},
       {'img': 'vstorimotion.png', 'title': 'NARAMOTION', 'action': () => _navigateTo(InputScriptScreen())},
@@ -530,11 +699,11 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 20.0, 
-        mainAxisSpacing: 32.0,  
-        childAspectRatio: 0.90, 
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: crossSpacing, 
+        mainAxisSpacing: mainSpacing,  
+        childAspectRatio: aspectRatio, 
       ),
       itemCount: menuItems.length,
       itemBuilder: (context, index) {
@@ -555,6 +724,12 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
   // --- 2. Grid Histori (Baris Ketiga - Riwayat Proyek) ---
   Widget _buildHistoryButtonsGrid() {
+    final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
+    final int crossAxisCount = isWebWide ? 5 : 3;
+    final double crossSpacing = isWebWide ? 14.0 : 20.0;
+    final double mainSpacing = isWebWide ? 16.0 : 32.0;
+    final double aspectRatio = isWebWide ? 1.0 : 0.90;
+
     final List<Map<String, dynamic>> historyItems = [
       {'img': 'narrative.png', 'title': 'NARRATIVE', 'action': null},
       {'img': 'vstorimotion.png', 'title': 'NARAMOTION', 'action': () => _navigateTo(HistoryMotionScreen())},
@@ -568,22 +743,22 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 20.0, 
-        mainAxisSpacing: 32.0, 
-        childAspectRatio: 0.90, 
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: crossSpacing, 
+        mainAxisSpacing: mainSpacing, 
+        childAspectRatio: aspectRatio, 
       ),
       itemCount: historyItems.length,
       itemBuilder: (context, index) {
         final item = historyItems[index];
-        final bool isActive = item['action'] != null;
+        final bool isActive = item['action'] != null; 
         
         return _buildImageButton(
           imagePath: 'assets/tombol-dashboard/${item['img']}',
           title: item['title'] as String,
           onTap: isActive ? item['action'] as VoidCallback : _showComingSoon,
-          isActive: isActive,
+          isActive: isActive, 
           widthLogo: 0.50,
           heightLogo: 0.50,
         );
@@ -593,6 +768,12 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
   // --- 3. Grid Daily Free (Baris Paling Bawah) ---
   Widget _buildDailyFreeButtonsGrid() {
+    final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
+    final int crossAxisCount = isWebWide ? 5 : 3;
+    final double crossSpacing = isWebWide ? 14.0 : 20.0;
+    final double mainSpacing = isWebWide ? 16.0 : 32.0;
+    final double aspectRatio = isWebWide ? 1.0 : 0.90;
+
     final List<Map<String, dynamic>> freeItems = [
       {'img': 'freet2image.png', 'title': 'FREE T2IMAGE', 'action': () => _navigateTo(const FreeT2ImageScreen())}, 
       {'img': 'freet2speech.png', 'title': 'FREE T2SPEECH', 'action': () => _navigateTo(const FreeT2SpeechScreen())}, 
@@ -601,11 +782,11 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 20.0, 
-        mainAxisSpacing: 32.0,  
-        childAspectRatio: 0.90, 
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: crossSpacing, 
+        mainAxisSpacing: mainSpacing,  
+        childAspectRatio: aspectRatio, 
       ),
       itemCount: freeItems.length,
       itemBuilder: (context, index) {
@@ -628,7 +809,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
   Widget _buildImageButton({
     required String imagePath, 
     required String title, 
-    required VoidCallback onTap,
+    required VoidCallback onTap, 
     required bool isActive, 
     required double widthLogo, 
     required double heightLogo, 
@@ -665,7 +846,6 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
                     heightFactor: heightLogo, 
                     child: Opacity(
                       opacity: isActive ? 1.0 : 0.3, 
-                      // [PROTEKSI ANTI POP-IN]: FrameBuilder memberikan transisi kehalusan saat decode gambar
                       child: Image.asset(
                         imagePath, 
                         fit: BoxFit.contain,

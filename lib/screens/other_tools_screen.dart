@@ -62,14 +62,15 @@ class OtherToolsScreen extends StatelessWidget {
 // END OF BLOK 2 //
 //================================================================//
 
-//No ke-3: BUILDER WIDGET & KOMPONEN GRID TOMBOL                  //
-//GRID VIEW ITEMS MENU & TOMBOL DENGAN RENDER ASSET IDENTIK       //
+//No ke-3....................................................................//
+//BUILDER WIDGET & KOMPONEN GRID TOMBOL (HIDE SEMENTARA 3 FITUR VIDEO)       //
   Widget _buildOtherToolsGrid(BuildContext context) {
     final List<Map<String, dynamic>> menuItems = [
       {'img': 't2image.png', 'title': 'TEXT TO IMAGE', 'action': () => _navigateTo(context, T2ImageScreen())},
-      {'img': 't2video.png', 'title': 'TEXT TO VIDEO', 'action': () => _navigateTo(context, T2VideoScreen())},
-      {'img': 'i2video.png', 'title': 'IMAGE TO VIDEO', 'action': () => _navigateTo(context, Image2VideoScreen())},
-      {'img': 't2videoplus.png', 'title': 'TEXT TO VIDEOPLUS', 'action': () => _navigateTo(context, T2videoPlusScreen())},
+      // [DISEMBUNYIKAN SEMENTARA UNTUK DEPLOY - BISA DIAKTIFKAN KEMBALI KAPAN SAJA DENGAN HAPUS TANDA //]:
+      // {'img': 't2video.png', 'title': 'TEXT TO VIDEO', 'action': () => _navigateTo(context, T2VideoScreen())},
+      // {'img': 'i2video.png', 'title': 'IMAGE TO VIDEO', 'action': () => _navigateTo(context, Image2VideoScreen())},
+      // {'img': 't2videoplus.png', 'title': 'TEXT TO VIDEOPLUS', 'action': () => _navigateTo(context, T2videoPlusScreen())},
       {'img': 't2speech.png', 'title': 'TEXT TO SPEECH', 'action': () => _navigateTo(context, const T2SpeechScreen())},
     ];
 
@@ -110,7 +111,7 @@ class OtherToolsScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isActive ? Colors.white12 : Colors.white10.withOpacity(0.02), 
-          width: 1.5
+          width: 1.5,
         ), 
         boxShadow: isActive ? [
           BoxShadow(
@@ -163,7 +164,7 @@ class OtherToolsScreen extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11, 
                     fontWeight: FontWeight.bold, 
-                    color: isActive ? Colors.white70 : Colors.white38 
+                    color: isActive ? Colors.white70 : Colors.white38,
                   ),
                 ),
               ),
@@ -173,5 +174,5 @@ class OtherToolsScreen extends StatelessWidget {
       ),
     );
   }
- }
-// END OF BLOK 3 //
+}
+//............................................................................//

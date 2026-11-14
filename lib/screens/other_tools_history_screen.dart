@@ -62,14 +62,15 @@ class OtherToolsHistoryScreen extends StatelessWidget {
 // END OF BLOK 2 //
 //================================================================//
 
-//No ke-3: BUILDER WIDGET & KOMPONEN GRID RIWAYAT                 //
-//GRID VIEW ITEMS HISTORI DENGAN FORMAT & UKURAN IKON IDENTIK     //
+//No ke-3....................................................................//
+//BUILDER WIDGET & KOMPONEN GRID RIWAYAT (HIDE SEMENTARA 3 HISTORI VIDEO)    //
   Widget _buildOtherHistoryGrid(BuildContext context) {
     final List<Map<String, dynamic>> historyItems = [
       {'img': 't2image.png', 'title': 'T2IMAGE', 'action': () => _navigateTo(context, HistoryT2ImageScreen())},
-      {'img': 't2video.png', 'title': 'T2VIDEO', 'action': () => _navigateTo(context, HistoryT2VideoScreen())},
-      {'img': 'i2video.png', 'title': 'I2VIDEO', 'action': () => _navigateTo(context, HistoryImage2VideoScreen())}, 
-      {'img': 't2videoplus.png', 'title': 'T2VIDEO+', 'action': () => _navigateTo(context, HistoryT2videoPlusScreen())},
+      // [DISEMBUNYIKAN SEMENTARA UNTUK DEPLOY - BISA DIAKTIFKAN KEMBALI KAPAN SAJA DENGAN HAPUS TANDA //]:
+      // {'img': 't2video.png', 'title': 'T2VIDEO', 'action': () => _navigateTo(context, HistoryT2VideoScreen())},
+      // {'img': 'i2video.png', 'title': 'I2VIDEO', 'action': () => _navigateTo(context, HistoryImage2VideoScreen())}, 
+      // {'img': 't2videoplus.png', 'title': 'T2VIDEO+', 'action': () => _navigateTo(context, HistoryT2videoPlusScreen())},
       {'img': 't2speech.png', 'title': 'T2SPEECH', 'action': () => _navigateTo(context, const HistoryT2SpeechScreen())},
     ];
 
@@ -110,7 +111,7 @@ class OtherToolsHistoryScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: isActive ? Colors.white12 : Colors.white10.withOpacity(0.02), 
-          width: 1.5
+          width: 1.5,
         ), 
         boxShadow: isActive ? [
           BoxShadow(
@@ -163,7 +164,7 @@ class OtherToolsHistoryScreen extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11, 
                     fontWeight: FontWeight.bold, 
-                    color: isActive ? Colors.white70 : Colors.white38 
+                    color: isActive ? Colors.white70 : Colors.white38,
                   ),
                 ),
               ),
@@ -173,5 +174,5 @@ class OtherToolsHistoryScreen extends StatelessWidget {
       ),
     );
   }
- }
-// END OF BLOK 3 //
+}
+//............................................................................//

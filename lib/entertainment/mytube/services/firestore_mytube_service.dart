@@ -37,10 +37,11 @@ class FirestoreMytubeService {
   static const String subColComments = 'comments';
   static const String subColLikes = 'likes';
   static const String subColSaves = 'mytube_saves';
+  static const String subColLikesUser = 'mytube_likes'; // [BARU]: Koleksi Like Sisi Pengguna
 //............................................................................//
 
 //No ke-3....................................................................//
-//RBAC GATEWAYS (CREATOR VS ADMIN PUSAT)                                     //
+//RBAC GATEWAYS (CREATOR VS ADMIN PUSAT - PIPA MURNI ROLE & AUTO-HEALING)    //
   // Pengecekan 1: Khusus Admin Pusat (Persetujuan & Moderasi Penuh)
   Future<bool> checkIsAdmin(String userId) async {
     if (userId.isEmpty) return false;
@@ -49,13 +50,30 @@ class FirestoreMytubeService {
       if (userDoc.exists) {
         final userData = userDoc.data();
         if (userData != null) {
-          final userTier = userData['userTier']?.toString().toLowerCase();
           final role = userData['role']?.toString().toLowerCase();
-          if (userTier == 'admin' || role == 'admin' || role == 'mytube_admin') {
+          final isMytubeAdmin = userData['is_mytube_admin'] == true;
+          final userTier = userData['userTier']?.toString().toLowerCase();
+
+          // 1. Jalur Utama: Cek Role Murni (Tidak terpengaruh paket langganan)
+          if (role == 'admin' || role == 'mytube_admin' || isMytubeAdmin) {
+            return true;
+          }
+
+          // 2. [JEMBATAN AUTO-HEALING]: Jika ada Admin lama yang role-nya belum terisi
+          if (userTier == 'admin') {
+            // Pasang role 'admin' permanen secara senyap tanpa merusak userTier
+            try {
+              await _firestore.collection(colUsers).doc(userId).set({
+                'role': 'admin',
+                'is_mytube_admin': true,
+              }, SetOptions(merge: true));
+            } catch (_) {}
             return true;
           }
         }
       }
+
+      // 3. Fallback dokumen koleksi khusus admin
       final adminDoc = await _firestore.collection(colAdmins).doc(userId).get();
       if (adminDoc.exists && (adminDoc.data()?['is_active'] == true)) {
         return true;
@@ -74,16 +92,37 @@ class FirestoreMytubeService {
       if (userDoc.exists) {
         final userData = userDoc.data();
         if (userData != null) {
-          final userTier = userData['userTier']?.toString().toLowerCase();
           final role = userData['role']?.toString().toLowerCase();
-          final isMytubeAdmin = userData['is_mytube_admin'];
+          final isMytubeAdmin = userData['is_mytube_admin'] == true;
+          final userTier = userData['userTier']?.toString().toLowerCase();
+          final channelId = userData['channel_id']?.toString() ?? '';
 
-          if (userTier == 'admin' ||
-              userTier == 'creator' ||
-              role == 'admin' ||
+          // 1. Jalur Utama: Cek Role Murni
+          if (role == 'admin' ||
               role == 'creator' ||
               role == 'mytube_admin' ||
-              isMytubeAdmin == true) {
+              isMytubeAdmin) {
+            return true;
+          }
+
+          // 2. [JEMBATAN AUTO-HEALING ADMIN LAMA]:
+          if (userTier == 'admin') {
+            try {
+              await _firestore.collection(colUsers).doc(userId).set({
+                'role': 'admin',
+                'is_mytube_admin': true,
+              }, SetOptions(merge: true));
+            } catch (_) {}
+            return true;
+          }
+
+          // 3. [JEMBATAN AUTO-HEALING KREATOR LAMA]: Jika punya saluran tapi role belum terisi
+          if (userTier == 'creator' || channelId.trim().isNotEmpty) {
+            try {
+              await _firestore.collection(colUsers).doc(userId).set({
+                'role': 'creator',
+              }, SetOptions(merge: true));
+            } catch (_) {}
             return true;
           }
         }
@@ -611,7 +650,7 @@ class FirestoreMytubeService {
     } catch (_) {}
   }
 
-  // --- 2. LIKE (TOGGLE LIKE + AFFINITY +3) ---
+  // --- 2. LIKE (TOGGLE LIKE BERJANGKAR PRIMER PADA AKUN USER - ANTI-ROLLBACK) ---
   Future<bool> toggleLikeVideo({
     required String videoId,
     required String userId,
@@ -634,26 +673,52 @@ class FirestoreMytubeService {
       videoType: videoType,
     );
 
-    if (videoDocRef == null) return false;
-    final likeDocRef = videoDocRef.collection(subColLikes).doc(userId);
+    // [JANGKAR PRIMER]: Dokumen Like di akun pengguna (identik dengan toggleSaveVideo)
+    final userLikeDocRef = _firestore
+        .collection(colUsers)
+        .doc(userId)
+        .collection(subColLikesUser)
+        .doc(videoId);
+
+    final likeDocRef = videoDocRef?.collection(subColLikes).doc(userId);
 
     final isLikedNow = await _firestore.runTransaction<bool>((transaction) async {
-      final likeSnapshot = await transaction.get(likeDocRef);
+      // 1. Baca status like langsung dari dokumen pengguna
+      final userLikeSnapshot = await transaction.get(userLikeDocRef);
 
-      if (likeSnapshot.exists) {
-        transaction.delete(likeDocRef);
-        transaction.update(videoDocRef, {
-          'likes_count': FieldValue.increment(-1),
-        });
+      if (userLikeSnapshot.exists) {
+        // Proses UNLIKE: Hapus dari profil pengguna dan sisi video
+        transaction.delete(userLikeDocRef);
+        if (likeDocRef != null) {
+          transaction.delete(likeDocRef);
+        }
+        if (videoDocRef != null) {
+          transaction.update(videoDocRef, {
+            'likes_count': FieldValue.increment(-1),
+          });
+        }
         return false;
       } else {
-        transaction.set(likeDocRef, {
-          'user_id': userId,
-          'created_at': FieldValue.serverTimestamp(),
+        // Proses LIKE: Catat permanen di akun pengguna dan sisi video
+        transaction.set(userLikeDocRef, {
+          'video_id': videoId,
+          'channel_id': channelId ?? '',
+          'uploader_email': uploaderEmail ?? '',
+          'uploader_id': uploaderId ?? '',
+          'video_type': videoType,
+          'liked_at': FieldValue.serverTimestamp(),
         });
-        transaction.update(videoDocRef, {
-          'likes_count': FieldValue.increment(1),
-        });
+        if (likeDocRef != null) {
+          transaction.set(likeDocRef, {
+            'user_id': userId,
+            'created_at': FieldValue.serverTimestamp(),
+          });
+        }
+        if (videoDocRef != null) {
+          transaction.update(videoDocRef, {
+            'likes_count': FieldValue.increment(1),
+          });
+        }
         return true;
       }
     });
@@ -689,6 +754,17 @@ class FirestoreMytubeService {
   }) async {
     if (videoId.isEmpty || userId.isEmpty) return false;
     try {
+      // 1. Cek langsung dari sisi akun pengguna (0 ms, cepat dan hemat biaya)
+      final userLikeDoc = await _firestore
+          .collection(colUsers)
+          .doc(userId)
+          .collection(subColLikesUser)
+          .doc(videoId)
+          .get();
+
+      if (userLikeDoc.exists) return true;
+
+      // 2. Fallback cek video lama + AUTO-HEALING ke profil user
       final videoDocRef = await _resolveVideoDocRef(
         videoId: videoId,
         channelId: channelId,
@@ -699,7 +775,22 @@ class FirestoreMytubeService {
       if (videoDocRef == null) return false;
 
       final doc = await videoDocRef.collection(subColLikes).doc(userId).get();
-      return doc.exists;
+      if (doc.exists) {
+        // Auto-heal: Simpan ke akun user agar sesi berikutnya langsung terbaca 0 ms
+        try {
+          await userLikeDoc.reference.set({
+            'video_id': videoId,
+            'channel_id': channelId ?? '',
+            'uploader_email': uploaderEmail ?? '',
+            'uploader_id': uploaderId ?? '',
+            'video_type': videoType,
+            'liked_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        } catch (_) {}
+        return true;
+      }
+
+      return false;
     } catch (_) {
       return false;
     }
@@ -799,6 +890,37 @@ class FirestoreMytubeService {
       return doc.exists;
     } catch (_) {
       return false;
+    }
+  }
+
+  // --- [FITUR HEMAT BIAYA]: PRELOAD SELURUH ID LIKE & SAVE DALAM 1 QUERY GET ---
+  /// Mengambil seluruh ID video yang pernah di-like oleh pengguna (Hanya 1 read query Firestore)
+  Future<Set<String>> getUserLikedVideoIds(String userId) async {
+    if (userId.isEmpty) return {};
+    try {
+      final snap = await _firestore
+          .collection(colUsers)
+          .doc(userId)
+          .collection(subColLikesUser)
+          .get();
+      return snap.docs.map((d) => d.id).toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Mengambil seluruh ID video yang pernah di-save oleh pengguna (Hanya 1 read query Firestore)
+  Future<Set<String>> getUserSavedVideoIds(String userId) async {
+    if (userId.isEmpty) return {};
+    try {
+      final snap = await _firestore
+          .collection(colUsers)
+          .doc(userId)
+          .collection(subColSaves)
+          .get();
+      return snap.docs.map((d) => d.id).toSet();
+    } catch (_) {
+      return {};
     }
   }
 
@@ -1381,6 +1503,7 @@ class FirestoreMytubeService {
   }
 
   // 2. [FITUR EKSKLUSIF ADMIN]: Inisialisasi Channel ID Milik Admin Sendiri
+  // [ANTI-DOWNGRADE]: Menetapkan role: 'admin' TANPA MENYENTUH field userTier Majiku!
   Future<Map<String, dynamic>> createOrGetAdminOwnChannel({
     required String adminUid,
     required String adminEmail,
@@ -1396,6 +1519,13 @@ class FirestoreMytubeService {
       String channelId = userDoc.data()?['channel_id']?.toString() ?? '';
 
       if (channelId.isNotEmpty) {
+        // Pastikan role admin terkunci permanen di users/{adminUid}
+        await _firestore.collection(colUsers).doc(adminUid).set({
+          'role': 'admin',
+          'is_mytube_admin': true,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
         return {
           'success': true,
           'channelId': channelId,
@@ -1408,11 +1538,11 @@ class FirestoreMytubeService {
 
       final batch = _firestore.batch();
 
+      // [KUNCI]: Hanya menulis role & is_mytube_admin, userTier tetap utuh!
       batch.set(
         _firestore.collection(colUsers).doc(adminUid),
         {
           'channel_id': channelId,
-          'userTier': 'admin',
           'role': 'admin',
           'is_mytube_admin': true,
           'updatedAt': FieldValue.serverTimestamp(),
@@ -1449,7 +1579,8 @@ class FirestoreMytubeService {
     }
   }
 
-  // 3. Meningkatkan Status Akun Menjadi "creator" (Daftarkan Channel Baru)
+  // 3. Meningkatkan Status Akun Menjadi Kreator (Role: 'creator')
+  // [ANTI-DOWNGRADE]: Menetapkan role: 'creator' TANPA MENYENTUH field userTier Majiku!
   Future<bool> upgradeUserToCreator(
     String targetUserId, {
     required String targetEmail,
@@ -1460,7 +1591,6 @@ class FirestoreMytubeService {
 
     try {
       final userDoc = await _firestore.collection(colUsers).doc(targetUserId).get();
-      final currentTier = userDoc.data()?['userTier']?.toString().toLowerCase() ?? 'free';
       String channelId = userDoc.data()?['channel_id']?.toString() ?? '';
 
       if (channelId.isEmpty) {
@@ -1470,12 +1600,11 @@ class FirestoreMytubeService {
       final batch = _firestore.batch();
 
       final userRef = _firestore.collection(colUsers).doc(targetUserId);
+      // [KUNCI]: Menulis role: 'creator', userTier milik Majiku TIDAK DISENTUH
       batch.set(
         userRef,
         {
-          'userTier': 'creator',
           'role': 'creator',
-          'previous_tier': currentTier,
           'channel_id': channelId,
           'is_mytube_admin': false,
           'updatedAt': FieldValue.serverTimestamp(),
@@ -1508,7 +1637,7 @@ class FirestoreMytubeService {
     }
   }
 
-  // 4. [CABUT STATUS KE FREE]: Data Channel & Video Tetap Utuh (Hanya Ditangguhkan)
+  // 4. [CABUT STATUS KE USER BIASA]: Menghapus Hak Creator Studio Tanpa Menyentuh userTier
   Future<bool> downgradeUserToFree(
     String targetUserId, {
     required String targetEmail,
@@ -1518,22 +1647,19 @@ class FirestoreMytubeService {
 
     try {
       final userDoc = await _firestore.collection(colUsers).doc(targetUserId).get();
-      final currentTier = userDoc.data()?['userTier']?.toString().toLowerCase() ?? 'creator';
       final channelId = userDoc.data()?['channel_id']?.toString() ?? '';
 
       final batch = _firestore.batch();
 
-      // 1. Cabut hak akses login user ke creator studio (kembalikan ke free)
+      // [KUNCI]: Hanya kembalikan role ke 'user' & cabut channel_id, userTier Majiku TETAP UTUH!
       final userRef = _firestore.collection(colUsers).doc(targetUserId);
       batch.set(userRef, {
-        'userTier': 'free',
         'role': 'user',
-        'previous_tier': currentTier,
         'channel_id': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // 2. Data Saluran mytube/{channelId} TIDAK DIHAPUS, melainkan ditandai non-aktif
+      // Data Saluran mytube/{channelId} TIDAK DIHAPUS, melainkan ditandai non-aktif
       final docKey = channelId.isNotEmpty ? channelId : cleanEmail;
       if (docKey.isNotEmpty) {
         final creatorRef = _firestore.collection(colMytube).doc(docKey);
@@ -1566,7 +1692,6 @@ class FirestoreMytubeService {
     }
 
     try {
-      // 1. Cari user di collection users
       final userQuery = await _firestore
           .collection(colUsers)
           .where('email', isEqualTo: cleanEmail)
@@ -1585,16 +1710,14 @@ class FirestoreMytubeService {
 
       final batch = _firestore.batch();
 
-      // 2. Kembalikan status user menjadi creator dan pasang kembali channel_id
+      // [KUNCI]: Kembalikan role menjadi creator tanpa menyentuh userTier
       batch.set(_firestore.collection(colUsers).doc(uid), {
-        'userTier': 'creator',
         'role': 'creator',
         'channel_id': channelId,
-        'previous_tier': 'free',
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // 3. Aktifkan kembali saluran di mytube/{channelId}
+      // Aktifkan kembali saluran di mytube/{channelId}
       batch.set(_firestore.collection(colMytube).doc(channelId), {
         'is_verified': true,
         'creator_id': uid,
@@ -1645,8 +1768,6 @@ class FirestoreMytubeService {
 
       final newUserDoc = newUserQuery.docs.first;
       final newUid = newUserDoc.id;
-      final newUserData = newUserDoc.data();
-      final String newPrevTier = newUserData['userTier']?.toString().toLowerCase() ?? 'free';
 
       String? oldUid;
       if (cleanOld.isNotEmpty) {
@@ -1662,21 +1783,17 @@ class FirestoreMytubeService {
 
       final batch = _firestore.batch();
 
-      // Berikan hak akses channel ke user baru & ubah menjadi creator
+      // [KUNCI]: Berikan role: 'creator' ke user baru tanpa menyentuh userTier
       batch.set(_firestore.collection(colUsers).doc(newUid), {
-        'userTier': 'creator',
         'role': 'creator',
         'channel_id': channelId,
-        'previous_tier': newPrevTier,
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
-      // Cabut hak akses dari user lama jika ada
+      // [KUNCI]: Kembalikan role user lama menjadi 'user' biasa tanpa menyentuh userTier
       if (oldUid != null && oldUid != newUid) {
         batch.set(_firestore.collection(colUsers).doc(oldUid), {
-          'userTier': 'free',
           'role': 'user',
-          'previous_tier': 'creator',
           'channel_id': FieldValue.delete(),
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
@@ -1724,10 +1841,11 @@ class FirestoreMytubeService {
   }
 
   // 8. [REALTIME STREAM]: Daftar Kreator Aktif Sedang Bertugas
+  // [KUNCI]: Filter murni menggunakan role == 'creator' (Bukan userTier!)
   Stream<List<Map<String, dynamic>>> streamActiveCreators() {
     return _firestore
         .collection(colUsers)
-        .where('userTier', isEqualTo: 'creator')
+        .where('role', isEqualTo: 'creator')
         .snapshots()
         .map((snap) => snap.docs.map((doc) {
               final d = doc.data();
@@ -1735,7 +1853,7 @@ class FirestoreMytubeService {
                 'uid': doc.id,
                 'email': d['email'] ?? '-',
                 'displayName': d['displayName'] ?? 'Creator',
-                'userTier': d['userTier'] ?? 'creator',
+                'userTier': d['userTier'] ?? 'free',
                 'role': d['role'] ?? 'creator',
                 'previous_tier': d['previous_tier'] ?? 'free',
                 'channel_id': d['channel_id'] ?? '',
@@ -1745,7 +1863,7 @@ class FirestoreMytubeService {
             }).toList());
   }
 
-  // 9. [BARU - REALTIME STREAM]: Daftar Seluruh Saluran Non-Aktif / Terdata (Aset Perusahaan)
+  // 9. [REALTIME STREAM]: Daftar Seluruh Saluran Non-Aktif / Terdata (Aset Perusahaan)
   Stream<List<Map<String, dynamic>>> streamInactiveChannels() {
     return _firestore
         .collection(colMytube)
@@ -1865,6 +1983,7 @@ class FirestoreMytubeService {
       }
 
       // C. MENETRALISIR FIELD PENGGUNA DI USERS (AUTH UID & EMAIL TETAP AMAN / TIDAK DIHAPUS)
+      // [KUNCI]: Hanya kembalikan role ke 'user', field userTier Majiku TETAP AMAN!
       if (cleanEmail.isNotEmpty) {
         final userQuery = await _firestore
             .collection(colUsers)
@@ -1876,7 +1995,6 @@ class FirestoreMytubeService {
           final userDoc = userQuery.docs.first;
           await _firestore.collection(colUsers).doc(userDoc.id).set({
             'channel_id': FieldValue.delete(),
-            'userTier': 'free',
             'role': 'user',
             'is_mytube_admin': false,
             'updatedAt': FieldValue.serverTimestamp(),

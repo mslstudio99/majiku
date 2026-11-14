@@ -25,6 +25,8 @@ import '../services/user_device_service.dart';
 import '../view_model/mytube_feed_view_model.dart';
 import 'mytube_comment_sheet.dart';
 import 'mytube_home_screen.dart'; // [JANGKAR TERPUSAT]: Akses titleMemoryCache & countryToLanguageCodeMap
+import 'mytube_channel_profile_screen.dart'; // [BARU]: Navigasi Halaman Profil Saluran Kreator
+import 'library_screen.dart'; // [BARU]: Navigasi Halaman Koleksi Mandiri
 //............................................................................//
 
 //No ke-2....................................................................//
@@ -868,9 +870,16 @@ class _MytubeFeedScreenState extends ConsumerState<MytubeFeedScreen> with Widget
               ),
             ),
 
-            // 4. KOLEKSI (LIBRARY)
+            // 4. KOLEKSI (LIBRARY) -> Membuka Halaman Layar Mandiri LibraryScreen
             InkWell(
-              onTap: () => _showLibraryModalSheet(t, isIndo),
+              onTap: () {
+                _viewModel.hardStopAllPlayback();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => const LibraryScreen(),
+                  ),
+                );
+              },
               borderRadius: BorderRadius.circular(12),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1719,7 +1728,7 @@ class _MytubeFeedScreenState extends ConsumerState<MytubeFeedScreen> with Widget
         ),
         const SizedBox(height: 14),
 
-        // 3. Komentar
+        // 3. Komentar (DENGAN RELASI CHANNEL ID ABADI & VIDEO TYPE)
         _buildActionButton(
           icon: Icons.chat_bubble_outline_rounded,
           iconColor: Colors.white,
@@ -1732,6 +1741,10 @@ class _MytubeFeedScreenState extends ConsumerState<MytubeFeedScreen> with Widget
               currentUserName: _currentUser?.displayName ?? 'User',
               currentUserAvatar: _currentUser?.photoURL ?? '',
               isCurrentUserAdmin: false,
+              channelId: video.channelId,
+              uploaderEmail: video.uploaderEmail,
+              uploaderId: video.uploaderId,
+              videoType: video.videoType,
             );
           },
         ),
@@ -1856,29 +1869,60 @@ class _MytubeFeedScreenState extends ConsumerState<MytubeFeedScreen> with Widget
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            // [FOTO PROFIL CHANNEL CERDAS]: Lazy In-Memory Cache Fallback (0 Polling / Hemat Kuota)
-            _buildChannelAvatar(video),
-            const SizedBox(width: 8),
+        // [KLIK PROFIL & NAMA SALURAN]: Menuju ke Halaman Profil Saluran Kreator
+        MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              final String creatorKey = video.channelId.trim().isNotEmpty
+                  ? video.channelId.trim()
+                  : (video.uploaderEmail.trim().isNotEmpty
+                      ? video.uploaderEmail.trim().toLowerCase()
+                      : video.uploaderId.trim());
 
-            Flexible(
-              child: Text(
-                '@${video.channelName}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
+              if (creatorKey.isEmpty) return;
+
+              // Jeda pemutaran video feed saat membuka halaman profil saluran
+              if (_viewModel.currentController != null && _viewModel.currentController!.value.isPlaying) {
+                _viewModel.togglePlayPause();
+              }
+
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => MytubeChannelProfileScreen(
+                    channelKey: creatorKey,
+                    initialChannelName: video.channelName,
+                    initialAvatarUrl: video.channelAvatarUrl,
+                  ),
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              );
+            },
+            child: Row(
+              children: [
+                // [FOTO PROFIL CHANNEL CERDAS]: Lazy In-Memory Cache Fallback (0 Polling / Hemat Kuota)
+                _buildChannelAvatar(video),
+                const SizedBox(width: 8),
+
+                Flexible(
+                  child: Text(
+                    '@${video.channelName}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (video.isVerifiedAdmin) ...[
+                  const SizedBox(width: 4),
+                  const Icon(Icons.verified, color: Colors.blueAccent, size: 14),
+                ],
+              ],
             ),
-            if (video.isVerifiedAdmin) ...[
-              const SizedBox(width: 4),
-              const Icon(Icons.verified, color: Colors.blueAccent, size: 14),
-            ],
-          ],
+          ),
         ),
         const SizedBox(height: 6),
 

@@ -270,7 +270,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                isIndo ? 'Kembalikan Status ke Free?' : 'Revoke Status to Free?',
+                isIndo ? 'Kembalikan Status ke User Biasa?' : 'Revoke Status to Regular User?',
                 style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
               ),
             ),
@@ -278,8 +278,8 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
         ),
         content: Text(
           isIndo
-              ? 'Akses akun "$email" akan dikembalikan ke Free User. Saluran dan video tetap utuh tersimpan di data perusahaan.'
-              : 'Access for "$email" will be revoked to Free User. Channel data and videos remain intact.',
+              ? 'Akses akun "$email" akan dikembalikan ke User Biasa. Saluran dan video tetap utuh tersimpan di data perusahaan.'
+              : 'Access for "$email" will be revoked to Regular User. Channel data and videos remain intact.',
           style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.4),
         ),
         actions: [
@@ -292,7 +292,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
               backgroundColor: Colors.orangeAccent,
               foregroundColor: Colors.black,
             ),
-            child: Text(isIndo ? 'Ya, Kembalikan ke Free' : 'Yes, Downgrade to Free', style: const TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(isIndo ? 'Ya, Cabut Akses' : 'Yes, Revoke Access', style: const TextStyle(fontWeight: FontWeight.bold)),
             onPressed: () => Navigator.of(ctx).pop(true),
           ),
         ],
@@ -306,9 +306,8 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
       if (mounted) {
         setState(() {
           _isProcessing = false;
+          // [PIPA ROLE MURNI]: Hanya mengubah status role ke 'user', userTier paket Majiku tetap aman!
           if (success && _searchedUserData != null && _searchedUserData!['uid'] == uid) {
-            _searchedUserData!['previous_tier'] = _searchedUserData!['userTier'];
-            _searchedUserData!['userTier'] = 'free';
             _searchedUserData!['role'] = 'user';
           }
         });
@@ -901,11 +900,14 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
     final email = data['email'] as String? ?? '-';
     final name = data['displayName'] as String? ?? 'Pengguna';
     final uid = data['uid'] as String? ?? '-';
+    
+    // [PIPA ROLE MURNI]: Deteksi hak akses MyTube menggunakan role, userTier murni untuk paket Majiku
+    final role = (data['role'] as String? ?? 'user').toLowerCase();
     final tier = (data['userTier'] as String? ?? 'free').toLowerCase();
     final channelId = data['channel_id'] as String? ?? '';
 
-    final isCreator = tier == 'creator';
-    final isAdmin = tier == 'admin';
+    final isCreator = role == 'creator';
+    final isAdmin = role == 'admin' || role == 'mytube_admin';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -942,7 +944,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
                   ],
                 ),
               ),
-              _buildRoleBadge(tier),
+              _buildRoleBadge(role, tier),
             ],
           ),
           const SizedBox(height: 12),
@@ -975,8 +977,6 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
               ),
             ),
           ] else if (isCreator) ...[
-            // [DIHILANGKAN]: Tombol Revoke ditiadakan dari kartu pencarian.
-            // Digantikan banner status hijau informatif karena aksi revoke resmi sudah ada di tabel bawah.
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -1021,26 +1021,51 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
     );
   }
 
-  Widget _buildRoleBadge(String tier) {
-    Color color = Colors.blueGrey;
-    String label = 'FREE USER';
+  // [DUAL BADGE]: Menampilkan Role MyTube Resmi Berdampingan dengan Paket Billing Majiku
+  Widget _buildRoleBadge(String role, String tier) {
+    Color roleColor = Colors.blueGrey;
+    String roleLabel = 'USER';
 
-    if (tier == 'creator') {
-      color = const Color(0xFF10B981);
-      label = 'CREATOR';
-    } else if (tier == 'admin') {
-      color = const Color(0xFF6366F1);
-      label = 'ADMIN';
+    if (role == 'creator') {
+      roleColor = const Color(0xFF10B981);
+      roleLabel = 'CREATOR';
+    } else if (role == 'admin' || role == 'mytube_admin') {
+      roleColor = const Color(0xFF6366F1);
+      roleLabel = 'ADMIN';
     }
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.18),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color, width: 1),
-      ),
-      child: Text(label, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11)),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 1. Badge Otoritas Role MyTube
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: roleColor.withOpacity(0.18),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: roleColor, width: 1),
+          ),
+          child: Text(
+            roleLabel,
+            style: TextStyle(color: roleColor, fontWeight: FontWeight.bold, fontSize: 11),
+          ),
+        ),
+        const SizedBox(width: 6),
+
+        // 2. Chip Paket Billing Majiku (userTier)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: Colors.white10,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.white24, width: 0.8),
+          ),
+          child: Text(
+            tier.toUpperCase(),
+            style: const TextStyle(color: Colors.white70, fontWeight: FontWeight.w600, fontSize: 10),
+          ),
+        ),
+      ],
     );
   }
 //............................................................................//

@@ -17,48 +17,104 @@ class MytubeAdService {
   MytubeAdService._privateConstructor();
   static final MytubeAdService instance = MytubeAdService._privateConstructor();
 
-  // Waktu tayang berikutnya (1 menit pertama sejak masuk, lalu 7 menit berkala)
+  // Waktu tayang berikutnya (dikunci 7 menit berkala setelah setiap iklan ditutup)
   DateTime? _nextAdEligibleTime;
 
-  // Syarat wajib: Minimal pernah menyetel/menonton setidaknya 1 video
+  // Syarat pelengkap kompatibilitas (dipertahankan agar anti-regresi)
   bool _hasPlayedAtLeastOneVideo = false;
 
-  // Mutex flag untuk mencegah iklan ganda tampil serentak
+  // Mutex flag untuk mencegah penayangan ganda serentak
   bool _isAdShowing = false;
 
-  /// Memulai stopwatch sesi MyTube sejak pertama kali dibuka (Home atau Feed)
+  /// Memulai preload iklan interstitial di latar belakang
   void startSessionTimerIfNeeded() {
     if (!kIsWeb) {
-      // Pastikan AdService mulai memuat iklan interstitial di latar belakang
       AdService().loadInterstitial();
     }
-
     if (_nextAdEligibleTime == null) {
-      // Kunci 1 menit pertama sejak pengguna pertama kali masuk ke MyTube
-      _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 1));
-      debugPrint('[MYTUBE AD] Stopwatch MyTube dimulai. Iklan pertama eligible setelah 1 menit.');
+      _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 7));
     }
   }
 
-  /// Menandai bahwa minimal 1 video sudah pernah diputar
+  /// Menandai video terputar (dipertahankan agar kompatibel 100% dengan feed)
   void recordVideoPlayed() {
-    if (!_hasPlayedAtLeastOneVideo) {
-      _hasPlayedAtLeastOneVideo = true;
-      debugPrint('[MYTUBE AD] Syarat "Minimal menyetel 1 video" terpenuhi.');
+    _hasPlayedAtLeastOneVideo = true;
+  }
+
+  /// [SKENARIO BARU 1: IKLAN PEMBUKA AWAL SEBELUM MASUK MYTUBE]
+  /// Muncul begitu pengguna menekan tombol MyTube dari Dashboard, lalu lanjut ke Beranda
+  void showInitialOpeningAd({required VoidCallback onProceed}) {
+    if (kIsWeb || _isAdShowing) {
+      onProceed();
+      return;
+    }
+
+    // Jika iklan interstitial sudah ready, langsung tayangkan diawal
+    if (AdService().isAdReady) {
+      _isAdShowing = true;
+      debugPrint('[MYTUBE AD] Menayangkan iklan pembuka awal MyTube...');
+
+      // Pelacakan konversi
+      FirestoreService().logFeatureActivity(
+        featureKey: 'mytube',
+        subFeatureKey: 'feed',
+        eventType: 'conversion',
+      );
+
+      bool hasProceeded = false;
+      void proceedSafely() {
+        if (!hasProceeded) {
+          hasProceeded = true;
+          onProceed();
+        }
+      }
+
+      try {
+        AdService().showInterstitial(
+          onAdClicked: () {
+            debugPrint('[MYTUBE AD] Iklan pembuka diklik oleh pengguna.');
+          },
+          onAdDismissed: () {
+            _isAdShowing = false;
+            // Kunci interval berikutnya tepat 7 menit setelah iklan pembuka ditutup
+            _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 7));
+            debugPrint('[MYTUBE AD] Iklan pembuka ditutup. Iklan berikutnya eligible setelah 7 menit.');
+
+            if (!kIsWeb) {
+              AdService().loadInterstitial();
+            }
+            proceedSafely();
+          },
+        );
+      } catch (e) {
+        debugPrint('[MYTUBE AD ERROR] Kendala penayangan iklan pembuka: $e');
+        _isAdShowing = false;
+        _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 2));
+        if (!kIsWeb) {
+          AdService().loadInterstitial();
+        }
+        proceedSafely();
+      }
+    } else {
+      // Jika iklan belum ready di detik pertama, langsung arahkan ke Home & siapkan siklus 7 menit
+      _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 7));
+      if (!kIsWeb) {
+        AdService().loadInterstitial();
+      }
+      onProceed();
     }
   }
 
-  /// Mengecek apakah semua syarat iklan terpenuhi (Platform, Waktu, Video Terputar & Kesiapan AdMob)
+  /// [SKENARIO BARU 2: EVALUASI KELAYAKAN IKLAN 7 MENIT SEKALI]
   bool get isAdEligible {
     if (kIsWeb) return false;
     if (_isAdShowing) return false;
-    if (!_hasPlayedAtLeastOneVideo) return false;
     if (_nextAdEligibleTime == null) return false;
 
     final now = DateTime.now();
     final bool isTimePassed = now.isAfter(_nextAdEligibleTime!);
 
-    // [AUTO-HEAL PRELOAD]: Jika waktu sudah jatuh tempo namun iklan belum ready, picu load di latar belakang
+    // Preload otomatis jika waktu sudah tiba namun aset iklan belum siap
     if (isTimePassed && !AdService().isAdReady) {
       AdService().loadInterstitial();
       return false;
@@ -67,30 +123,25 @@ class MytubeAdService {
     return isTimePassed && AdService().isAdReady;
   }
 
-  /// [EKSEKUTOR IKLAN NATURAL BREAK]:
-  /// Menjalankan iklan interstitial saat jeda alami (klik video di Home atau ganti video di Feed).
-  /// [onBeforeAd]: Callback untuk mematikan suara/pause video lama sebelum iklan muncul.
-  /// [onActionProceed]: Aksi utama yang akan dilanjutkan (misal: navigasi atau play video baru).
+  /// [EKSEKUTOR IKLAN BERKALA 7 MENIT]:
+  /// Muncul pada pergantian scroll video di Feed atau saat memilih video di Home
   void showAdIfEligible({
     VoidCallback? onBeforeAd,
     required VoidCallback onActionProceed,
   }) {
     if (isAdEligible) {
       _isAdShowing = true;
-      debugPrint('[MYTUBE AD] Menayangkan iklan interstitial (Natural Break)...');
+      debugPrint('[MYTUBE AD] Menayangkan iklan berkala 7 menit...');
 
-      // 1. Matikan suara & pause video lama seketika agar tidak bocor ke iklan
+      // Matikan suara & pause video lama sebelum iklan muncul
       onBeforeAd?.call();
 
-      // [PELACAKAN KONVERSI TERPADU]:
-      // Catat konversi tayangan iklan langsung ke subFeatureKey 'feed' (ShoVi / MyTube)
       FirestoreService().logFeatureActivity(
         featureKey: 'mytube',
         subFeatureKey: 'feed',
         eventType: 'conversion',
       );
 
-      // [FAIL-SAFE GUARD]: Menjamin onActionProceed dieksekusi tepat 1 kali tanpa risiko freeze
       bool hasProceeded = false;
       void proceedSafely() {
         if (!hasProceeded) {
@@ -99,24 +150,21 @@ class MytubeAdService {
         }
       }
 
-      // 2. Tayangkan Iklan Interstitial via AdService dengan Pelindung Error
       try {
         AdService().showInterstitial(
           onAdClicked: () {
-            debugPrint('[MYTUBE AD] Iklan diklik oleh pengguna.');
+            debugPrint('[MYTUBE AD] Iklan berkala diklik oleh pengguna.');
           },
           onAdDismissed: () {
             _isAdShowing = false;
             // Kunci interval berikutnya tepat 7 menit setelah iklan ditutup
             _nextAdEligibleTime = DateTime.now().add(const Duration(minutes: 7));
-            debugPrint('[MYTUBE AD] Iklan ditutup. Iklan berikutnya eligible setelah 7 menit.');
+            debugPrint('[MYTUBE AD] Iklan berkala ditutup. Iklan berikutnya eligible setelah 7 menit.');
 
-            // [PRELOAD SIKLUS BERIKUTNYA]: Segera muat iklan baru di background untuk 7 menit mendatang
             if (!kIsWeb) {
               AdService().loadInterstitial();
             }
 
-            // Lanjutkan aksi pengguna (navigasi / play video baru)
             proceedSafely();
           },
         );
@@ -130,7 +178,7 @@ class MytubeAdService {
         proceedSafely();
       }
     } else {
-      // Jika syarat belum terpenuhi, langsung jalankan aksi pengguna tanpa jeda iklan
+      // Jika belum mencapai 7 menit, langsung lanjutkan aksi pengguna
       onActionProceed();
     }
   }

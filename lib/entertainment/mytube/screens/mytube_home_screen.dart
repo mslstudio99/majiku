@@ -22,6 +22,7 @@ import '../services/mytube_ad_service.dart'; // [BARU]: Orkestrator Iklan Terpus
 import '../view_model/mytube_feed_view_model.dart';
 import 'mytube_feed_screen.dart';
 import 'mytube_filter_sheet.dart';
+import 'library_screen.dart'; // [BARU]: Navigasi Halaman Koleksi Mandiri
 //............................................................................//
 
 //No ke-2....................................................................//
@@ -642,9 +643,15 @@ class _MytubeHomeScreenState extends ConsumerState<MytubeHomeScreen> {
             ),
           ),
 
-          // 4. KOLEKSI (LIBRARY)
+          // 4. KOLEKSI (LIBRARY) -> Membuka Halaman Layar Mandiri LibraryScreen
           InkWell(
-            onTap: () => _showLibraryModalSheet(t, isIndo),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const LibraryScreen(),
+                ),
+              );
+            },
             borderRadius: BorderRadius.circular(12),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1378,7 +1385,7 @@ class _MytubeHomeScreenState extends ConsumerState<MytubeHomeScreen> {
                 const SizedBox(height: 36),
 
                 // ==========================================================
-                // SEKSI 3: SHOVI OTHERS (HYBRID: CAMPURAN ADAPTIF SHORTS & LONGS)
+                // SEKSI 3: SHOVI OTHERS (HYBRID: TERTATA PORTRAIT & LANSKAP)
                 // ==========================================================
                 _buildSectionHeader(
                   title: 'ShoVi Others',
@@ -1444,7 +1451,7 @@ class _MytubeHomeScreenState extends ConsumerState<MytubeHomeScreen> {
     );
   }
 
-  // --- TATA LETAK HIBRIDA SHOVI OTHERS: ADAPTIF LONGS (16:9) & SHORTS (9:16) BERDAMPINGAN ---
+  // --- TATA LETAK HIBRIDA SHOVI OTHERS: TEROPTIMALISASI PORTRAIT & LANSKAP ---
   Widget _buildOthersHybridSection({
     required List<VideoMytubeModel> videos,
     required String? activeLangCode,
@@ -1471,60 +1478,123 @@ class _MytubeHomeScreenState extends ConsumerState<MytubeHomeScreen> {
       builder: (context, constraints) {
         final bool isWideScreen = constraints.maxWidth >= 800;
 
-        // Kelompokkan video berurutan menggunakan Dart Record bawaan (Bebas dari deklarasi class bersarang)
-        final batches = <({bool isLong, List<VideoMytubeModel> videos})>[];
-        bool? currentIsLong;
-        List<VideoMytubeModel> currentList = [];
+        // [OPTIMISASI BERBASIS ORIENTASI POTRET VS LANSKAP]
+        // Mengelompokkan video secara utuh agar baris selalu padat tanpa bolong
+        final portraitVideos = videos
+            .where((v) => !v.isLandscape && v.videoType != 'LONG')
+            .toList();
+        final landscapeVideos = videos
+            .where((v) => v.isLandscape || v.videoType == 'LONG')
+            .toList();
 
-        for (final v in videos) {
-          final isLong = v.videoType == 'LONG' || v.isLandscape;
-          if (currentIsLong == null) {
-            currentIsLong = isLong;
-            currentList.add(v);
-          } else if (currentIsLong == isLong) {
-            currentList.add(v);
-          } else {
-            batches.add((isLong: currentIsLong, videos: List.from(currentList)));
-            currentIsLong = isLong;
-            currentList = [v];
-          }
-        }
-        if (currentList.isNotEmpty && currentIsLong != null) {
-          batches.add((isLong: currentIsLong, videos: currentList));
-        }
+        final bool hasBoth = portraitVideos.isNotEmpty && landscapeVideos.isNotEmpty;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: batches.map((batch) {
-            // [STANDAR ORIENTASI PRESISI]:
-            // Longs: 1 baris isi 1 di HP, 1 baris isi 3 di PC Web (Rasio 1.20)
-            // Shorts: 1 baris isi 2 di HP, 1 baris isi 5 di PC Web (Rasio 0.52)
-            final int batchCols = batch.isLong
-                ? (isWideScreen ? 3 : 1)
-                : (isWideScreen ? 5 : 2);
-            final double batchRatio = batch.isLong ? 1.20 : 0.52;
-
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 18),
-              child: GridView.builder(
+          children: [
+            // 1. KELOMPOK PORTRAIT (TEGAK 9:16) - OPTIMALKAN BARIS TERLEBIH DAHULU
+            if (portraitVideos.isNotEmpty) ...[
+              if (hasBoth)
+                _buildFormatSubBadge(
+                  icon: Icons.stay_current_portrait_rounded,
+                  label: t('Portrait Format', 'Format Portrait'),
+                  count: portraitVideos.length,
+                ),
+              GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: batchCols,
+                  crossAxisCount: isWideScreen ? 5 : 2, // Web 5 kolom, HP 2 kolom
                   crossAxisSpacing: 14,
                   mainAxisSpacing: 18,
-                  childAspectRatio: batchRatio,
+                  childAspectRatio: 0.52, // Rasio standar potret vertikal
                 ),
-                itemCount: batch.videos.length,
+                itemCount: portraitVideos.length,
                 itemBuilder: (context, idx) {
-                  final video = batch.videos[idx];
-                  return _buildVideoCard(video, activeLangCode, t);
+                  return _buildVideoCard(portraitVideos[idx], activeLangCode, t);
                 },
               ),
-            );
-          }).toList(),
+            ],
+
+            // Jeda pemisah antar orientasi jika keduanya tersedia
+            if (hasBoth) const SizedBox(height: 24),
+
+            // 2. KELOMPOK LANSKAP (MENDATAR 16:9) - LAJUR KHUSUS TEROPTIMALKAN
+            if (landscapeVideos.isNotEmpty) ...[
+              if (hasBoth)
+                _buildFormatSubBadge(
+                  icon: Icons.stay_current_landscape_rounded,
+                  label: t('Landscape Format', 'Format Lanskap'),
+                  count: landscapeVideos.length,
+                ),
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: isWideScreen ? 3 : 1, // Web 3 kolom, HP 1 kolom penuh
+                  crossAxisSpacing: 14,
+                  mainAxisSpacing: 18,
+                  childAspectRatio: isWideScreen ? 1.20 : 1.15, // Rasio aman anti-overflow di HP
+                ),
+                itemCount: landscapeVideos.length,
+                itemBuilder: (context, idx) {
+                  return _buildVideoCard(landscapeVideos[idx], activeLangCode, t);
+                },
+              ),
+            ],
+          ],
         );
       },
+    );
+  }
+
+  // --- SUB-BADGE INDIKATOR FORMAT MINIMALIS & ELEGAN ---
+  Widget _buildFormatSubBadge({
+    required IconData icon,
+    required String label,
+    required int count,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1E24),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.white12, width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Colors.cyanAccent, size: 14),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: Colors.white10,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: Colors.cyanAccent,
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 //............................................................................//
