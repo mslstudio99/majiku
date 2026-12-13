@@ -13,7 +13,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../providers/config_provider.dart';
 import '../models/marketplace_model.dart';
 import '../services/firestore_marketplace_service.dart';
-import 'forms/form_kendaraan.dart'; // [TERBARU]: Form Kendaraan Multifungsi (Roda 4 & Roda 2)
+import 'forms/form_barang_umum.dart'; // [FORM 1]: Form Produk Barang Umum
+import 'forms/form_jasa.dart'; // [FORM 2]: Form Penawaran Layanan Jasa
+import 'forms/form_kendaraan.dart'; // [FORM 3]: Form Kendaraan (Mobil, Motor, dll)
+import 'forms/form_property.dart'; // [FORM 4]: Form Properti (Rumah, Tanah, Ruko, dll)
 import 'marketplace_seller_profile_screen.dart';
 //............................................................................//
 
@@ -35,16 +38,19 @@ class _ProductUploadContentScreenState
   bool _isLoading = true;
   MarketplaceSellerModel? _sellerProfile;
 
+  // [STATE SAKELAR FORM DINAMIS]: 'KENDARAAN', 'PROPERTI', 'BARANG_UMUM', atau 'JASA'
+  String _selectedFormType = 'BARANG_UMUM';
+//............................................................................//
+
+//No ke-3....................................................................//
+//LIFECYCLE, SELLER PROFILE LOADING & SMART FORM AUTO-DETECT                 //
   @override
   void initState() {
     super.initState();
     _currentUser = FirebaseAuth.instance.currentUser;
     _loadSellerProfile();
   }
-//............................................................................//
 
-//No ke-3....................................................................//
-//LIFECYCLE & SELLER PROFILE LOADING                                         //
   Future<void> _loadSellerProfile() async {
     final uid = _currentUser?.uid ?? '';
     final email = _currentUser?.email ?? '';
@@ -52,8 +58,32 @@ class _ProductUploadContentScreenState
     if (uid.isNotEmpty) {
       final profile = await _service.getSellerProfile(email, userId: uid);
       if (mounted) {
+        // [AUTO-DETECT CERDAS FORM TERDEKAT BERDASARKAN NICHE TOKO]:
+        String defaultForm = 'BARANG_UMUM';
+        if (profile != null) {
+          final cat = profile.businessCategory.toLowerCase();
+          if (cat.contains('kendaraan') ||
+              cat.contains('roda 4') ||
+              cat.contains('roda 2') ||
+              cat.contains('mobil') ||
+              cat.contains('motor')) {
+            defaultForm = 'KENDARAAN';
+          } else if (cat.contains('properti') ||
+              cat.contains('property') ||
+              cat.contains('real estate') ||
+              cat.contains('tanah') ||
+              cat.contains('rumah') ||
+              cat.contains('ruko') ||
+              cat.contains('villa')) {
+            defaultForm = 'PROPERTI';
+          } else if (cat.contains('jasa') || cat.contains('service')) {
+            defaultForm = 'JASA';
+          }
+        }
+
         setState(() {
           _sellerProfile = profile;
+          _selectedFormType = defaultForm;
           _isLoading = false;
         });
         return;
@@ -67,7 +97,7 @@ class _ProductUploadContentScreenState
 //............................................................................//
 
 //No ke-4....................................................................//
-//MAIN BUILD, APPBAR & DYNAMIC FORM DISPATCHER (17 KATEGORI TUNGGAL)         //
+//MAIN BUILD, APPBAR, FORM SELECTOR TABS & DYNAMIC FORM DISPATCHER           //
   @override
   Widget build(BuildContext context) {
     final currentLocale = ref.watch(appLanguageProvider);
@@ -98,12 +128,16 @@ class _ProductUploadContentScreenState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Banner Identitas Showroom & Kategori Niche (KAPITAL & MENARIK)
+                      // Banner Identitas Showroom & Kategori Niche
                       _buildNicheBanner(t),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 18),
 
-                      // Pemuatan Form Dinamis Berbasis Niche Toko Terkunci
-                      _buildDynamicCategoryForm(),
+                      // [BILAH SAKELAR 4 PILIHAN FORM]: Kendaraan, Properti, Barang Umum, dan Jasa
+                      _buildFormSelectorBar(t),
+                      const SizedBox(height: 18),
+
+                      // Pemuatan Formulir Sesuai Pilihan Tombol
+                      _buildSelectedFormView(),
                     ],
                   ),
                 ),
@@ -166,7 +200,7 @@ class _ProductUploadContentScreenState
                 Row(
                   children: [
                     Text(
-                      t('CATEGORY: ', 'KATEGORI: '),
+                      t('STORE FOCUS: ', 'FOKUS TOKO: '),
                       style: const TextStyle(
                         color: Colors.white38,
                         fontSize: 11,
@@ -197,32 +231,195 @@ class _ProductUploadContentScreenState
     );
   }
 
-  // [PENGARAH FORM PINTAR]: Melayani Kategori Roda 4 DAN Roda 2 Sekaligus
-  Widget _buildDynamicCategoryForm() {
-    final category = _sellerProfile!.businessCategory;
-
-    // 1. KATEGORI KENDARAAN RODA 4 & RODA 2
-    if (category == MarketplaceCategoryRegistry.categoryKendaraanRoda4 ||
-        category == MarketplaceCategoryRegistry.categoryKendaraanRoda2) {
-      return FormKendaraan(seller: _sellerProfile!);
-    }
-
-    // 2. Kategori Lainnya di Masa Depan
+  // --- [KAPSUL SAKELAR 4 PILIHAN FORMULIR (KENDARAAN, PROPERTI, BARANG UMUM, JASA)] ---
+  Widget _buildFormSelectorBar(String Function(String, String) t) {
     return Container(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: const Color(0xFF1E1E24),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white12),
       ),
-      child: Center(
-        child: Text(
-          'Formulir untuk kategori [$category] sedang dipersiapkan.',
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.white70, fontSize: 13),
-        ),
+      child: Row(
+        children: [
+          // 1. Tombol Form Kendaraan
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() => _selectedFormType = 'KENDARAAN'),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedFormType == 'KENDARAAN'
+                      ? Colors.amberAccent
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.directions_car_rounded,
+                      color: _selectedFormType == 'KENDARAAN' ? Colors.black : Colors.white60,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t('Vehicles', 'Kendaraan'),
+                        style: TextStyle(
+                          color: _selectedFormType == 'KENDARAAN' ? Colors.black : Colors.white70,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+
+          // 2. Tombol Form Properti
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() => _selectedFormType = 'PROPERTI'),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedFormType == 'PROPERTI'
+                      ? Colors.amberAccent
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.home_work_rounded,
+                      color: _selectedFormType == 'PROPERTI' ? Colors.black : Colors.white60,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t('Property', 'Properti'),
+                        style: TextStyle(
+                          color: _selectedFormType == 'PROPERTI' ? Colors.black : Colors.white70,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+
+          // 3. Tombol Form Barang Umum
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() => _selectedFormType = 'BARANG_UMUM'),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedFormType == 'BARANG_UMUM'
+                      ? Colors.amberAccent
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.inventory_2_rounded,
+                      color: _selectedFormType == 'BARANG_UMUM' ? Colors.black : Colors.white60,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t('Goods', 'Barang'),
+                        style: TextStyle(
+                          color: _selectedFormType == 'BARANG_UMUM' ? Colors.black : Colors.white70,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+
+          // 4. Tombol Form Jasa
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() => _selectedFormType = 'JASA'),
+              borderRadius: BorderRadius.circular(10),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: _selectedFormType == 'JASA'
+                      ? Colors.amberAccent
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.handyman_rounded,
+                      color: _selectedFormType == 'JASA' ? Colors.black : Colors.white60,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        t('Services', 'Jasa'),
+                        style: TextStyle(
+                          color: _selectedFormType == 'JASA' ? Colors.black : Colors.white70,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 11,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  // --- RENDER FORM AKTIF SESUAI PILIHAN ---
+  Widget _buildSelectedFormView() {
+    if (_selectedFormType == 'KENDARAAN') {
+      return FormKendaraan(seller: _sellerProfile!);
+    } else if (_selectedFormType == 'PROPERTI') {
+      return FormProperty(seller: _sellerProfile!);
+    } else if (_selectedFormType == 'JASA') {
+      return FormJasa(seller: _sellerProfile!);
+    } else {
+      return FormBarangUmum(seller: _sellerProfile!);
+    }
   }
 //............................................................................//
 

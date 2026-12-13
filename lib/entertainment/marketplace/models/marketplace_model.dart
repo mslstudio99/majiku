@@ -5,7 +5,7 @@
 //============================================================================//
 
 //No ke-1....................................................................//
-//IMPORTS, ENUMS & REGISTRI 17 MASTER KATEGORI (DENGAN ALIAS ANTI-REGRESI)   //
+//IMPORTS, ENUMS & REGISTRI 21 MASTER KATEGORI (DENGAN ALIAS ANTI-REGRESI)   //
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Enum Karakter Vokal untuk Text-to-Speech (TTS) Narasi Promosi
@@ -41,7 +41,7 @@ extension VocalTypeExtension on VocalType {
   }
 }
 
-/// Registri 17 Master Kategori Bisnis Marketplace (Tunggal & Flat)
+/// Registri 21 Master Kategori Bisnis Marketplace (Tunggal & Flat)
 class MarketplaceCategoryRegistry {
   static const String categoryKendaraanRoda4 = 'Kendaraan Roda 4';
   static const String categoryKendaraanRoda2 = 'Kendaraan Roda 2';
@@ -59,13 +59,17 @@ class MarketplaceCategoryRegistry {
   static const String categoryElektronik = 'Elektronik';
   static const String categoryKontruksi = 'Kontruksi';
   static const String categoryMakananMinuman = 'Makanan & Minuman';
+  static const String categoryMusik = 'Musik';
+  static const String categoryKerajinan = 'Kerajinan';
+  static const String categoryTanamanHiasBunga = 'Tanaman Hias & Bunga';
+  static const String categoryHewanPiaraan = 'Hewan Piaraan';
   static const String categoryLainnya = 'Lainnya';
 
   // [ANTI-REGRESI ALIAS]: Menjamin kompatibilitas mundur kode pemanggil lama
   static const String categoryOtomotif = categoryKendaraanRoda4;
   static const String subOtomotifMobil = '';
 
-  /// Daftar Lengkap 17 Kategori Resmi untuk Dropdown & Filter
+  /// Daftar Lengkap 21 Kategori Resmi untuk Dropdown & Filter
   static const List<String> categories = [
     categoryKendaraanRoda4,
     categoryKendaraanRoda2,
@@ -83,6 +87,10 @@ class MarketplaceCategoryRegistry {
     categoryElektronik,
     categoryKontruksi,
     categoryMakananMinuman,
+    categoryMusik,
+    categoryKerajinan,
+    categoryTanamanHiasBunga,
+    categoryHewanPiaraan,
     categoryLainnya,
   ];
 
@@ -101,25 +109,29 @@ class MarketplaceCategoryRegistry {
 //............................................................................//
 
 //No ke-2....................................................................//
-//MODEL PROFIL SELLER (NAMA BISNIS, 17 KATEGORI, WILAYAH & ALIAS AMAN)       //
+//MODEL PROFIL SELLER (NAMA BISNIS, KATEGORI, WILAYAH, AVATAR & SUB-SELLER)  //
 class MarketplaceSellerModel {
   final String id; // [KUNCI ABADI]: Unique Seller/Store ID (Auto-ID Firestore)
-  final String ownerUid; // UID Akun Pengguna Pemilik Toko
+  final String ownerUid; // UID Akun Pengguna Pemilik Toko (Owner)
   final String email; // Otomatis terisi saat daftar user (Read-only)
   final String storeName; // Nama Bisnis / Showroom
   final String handle; // Otomatis terisi (@nama_bisnis)
   final String sellerLegalName; // Nama KTP / Identitas Resmi Pemilik
-  final String businessCategory; // 1 dari 17 Kategori Resmi (Tanpa Sub-Kategori)
+  final String businessCategory; // 1 dari 21 Kategori Resmi
 
   // Rincian Wilayah Geografis & Lokasi Fisik
-  final String country; // Negara (Otomatis dari pelacakan perangkat)
+  final String country; // Negara
   final String province; // Provinsi
   final String city; // Kota
   final String district; // Kecamatan
   final String address; // Alamat Lengkap
   final String googleMapsUrl; // Link Google Maps Lokasi Bisnis
   final String phoneNumber; // No WA (WhatsApp aktif jualan)
-  final String avatarUrl; // Foto Logo Bisnis / Showroom
+  final String avatarUrl; // Foto Profil / Logo Bisnis
+  final String businessPhotoUrl; // Foto Tempat / Lokasi Bisnis Fisik
+
+  // [RESMI]: Daftar Maksimal 5 Email Sub-Seller Pendukung Operasional Toko
+  final List<String> subSellerEmails;
 
   final bool isNicheLocked; // Status penguncian fokus kategori
   final bool isVerified;
@@ -144,6 +156,8 @@ class MarketplaceSellerModel {
     this.googleMapsUrl = '',
     this.phoneNumber = '',
     this.avatarUrl = '',
+    this.businessPhotoUrl = '',
+    this.subSellerEmails = const [],
     this.isNicheLocked = false,
     this.isVerified = true,
     this.totalProducts = 0,
@@ -155,10 +169,25 @@ class MarketplaceSellerModel {
   // Alias pembantu untuk konsistensi & kompatibilitas kode
   String get sellerId => id;
   String get addressCity => city;
-  String get businessSubCategory => ''; // [ANTI-REGRESI ALIAS]: Aman tanpa sub-kategori
+  String get businessSubCategory => '';
 
-  // Sederhana: Hanya memeriksa apakah kategori sudah dipilih dan dikunci
   bool get hasConfiguredNiche => isNicheLocked && businessCategory.isNotEmpty;
+
+  /// [ANTI-REGRESI ALIAS]: Menjamin pemanggil lama tetap kompatibel 100%
+  List<String> get adminSellerEmails => subSellerEmails;
+
+  /// Helper Cek Otoritas Pemilik Toko (Owner)
+  bool isOwner(String? uid) => uid != null && uid.isNotEmpty && ownerUid == uid;
+
+  /// [RESMI]: Helper Cek Otoritas Sub-Seller (Staf Pembantu Toko)
+  bool isSubSeller(String? targetEmail) {
+    if (targetEmail == null || targetEmail.trim().isEmpty) return false;
+    final clean = targetEmail.trim().toLowerCase();
+    return subSellerEmails.map((e) => e.toLowerCase().trim()).contains(clean);
+  }
+
+  /// [ANTI-REGRESI ALIAS]: Kompatibel jika ada kode lama memanggil isAdminSeller
+  bool isAdminSeller(String? targetEmail) => isSubSeller(targetEmail);
 
   factory MarketplaceSellerModel.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
@@ -170,6 +199,16 @@ class MarketplaceSellerModel {
       if (val is Timestamp) return val.toDate();
       if (val is String) return DateTime.tryParse(val);
       return null;
+    }
+
+    // [ANTI-REGRESI]: Toleransi membaca sub_seller_emails maupun admin_seller_emails lama
+    final rawSubEmails = map['sub_seller_emails'] ?? map['admin_seller_emails'];
+    List<String> parsedSubEmails = [];
+    if (rawSubEmails is List) {
+      parsedSubEmails = rawSubEmails
+          .map((e) => e.toString().trim().toLowerCase())
+          .where((e) => e.isNotEmpty)
+          .toList();
     }
 
     return MarketplaceSellerModel(
@@ -190,6 +229,8 @@ class MarketplaceSellerModel {
       googleMapsUrl: map['google_maps_url'] as String? ?? map['maps_url'] as String? ?? '',
       phoneNumber: map['phone_number'] as String? ?? map['whatsapp'] as String? ?? '',
       avatarUrl: map['avatar_url'] as String? ?? '',
+      businessPhotoUrl: map['business_photo_url'] as String? ?? map['location_photo_url'] as String? ?? '',
+      subSellerEmails: parsedSubEmails,
       isNicheLocked: map['is_niche_locked'] as bool? ?? false,
       isVerified: map['is_verified'] as bool? ?? true,
       totalProducts: (map['total_products'] as num?)?.toInt() ?? 0,
@@ -205,6 +246,7 @@ class MarketplaceSellerModel {
     String defaultEmail = '',
     String defaultName = '',
     String defaultAvatar = '',
+    String defaultBusinessPhoto = '',
     String defaultCountry = 'Indonesia 🇮🇩',
   }) {
     final cleanHandle = defaultName
@@ -220,6 +262,8 @@ class MarketplaceSellerModel {
       handle: cleanHandle.isNotEmpty ? '@$cleanHandle' : '',
       country: defaultCountry,
       avatarUrl: defaultAvatar,
+      businessPhotoUrl: defaultBusinessPhoto,
+      subSellerEmails: const [],
       isVerified: true,
       createdAt: DateTime.now(),
     );
@@ -242,6 +286,9 @@ class MarketplaceSellerModel {
       'google_maps_url': googleMapsUrl,
       'phone_number': phoneNumber,
       'avatar_url': avatarUrl,
+      'business_photo_url': businessPhotoUrl,
+      'sub_seller_emails': subSellerEmails,
+      'admin_seller_emails': subSellerEmails, // [DUAL-COMPAT]: Menjamin sinkronisasi database
       'is_niche_locked': isNicheLocked,
       'is_verified': isVerified,
       'total_products': totalProducts,
@@ -267,6 +314,8 @@ class MarketplaceSellerModel {
     String? googleMapsUrl,
     String? phoneNumber,
     String? avatarUrl,
+    String? businessPhotoUrl,
+    List<String>? subSellerEmails,
     bool? isNicheLocked,
     bool? isVerified,
     int? totalProducts,
@@ -290,6 +339,8 @@ class MarketplaceSellerModel {
       googleMapsUrl: googleMapsUrl ?? this.googleMapsUrl,
       phoneNumber: phoneNumber ?? this.phoneNumber,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      businessPhotoUrl: businessPhotoUrl ?? this.businessPhotoUrl,
+      subSellerEmails: subSellerEmails ?? this.subSellerEmails,
       isNicheLocked: isNicheLocked ?? this.isNicheLocked,
       isVerified: isVerified ?? this.isVerified,
       totalProducts: totalProducts ?? this.totalProducts,
@@ -359,7 +410,7 @@ class CarAttributesModel {
 //............................................................................//
 
 //No ke-4....................................................................//
-//MODEL PRODUK MARKETPLACE BERHIERARKI (17 KATEGORI TANPA SUB-KATEGORI)      //
+//MODEL PRODUK MARKETPLACE BERHIERARKI (17 KATEGORI + SELLER PROVINCE & CC)  //
 class MarketplaceProductModel {
   final String id; // Document ID Produk
   final String sellerId; // [JANGKAR INDUK]: ID Toko Resmi di marketplace/{sellerId}
@@ -367,6 +418,7 @@ class MarketplaceProductModel {
   final String sellerPhone;
   final String sellerAvatarUrl;
   final String sellerCity;
+  final String sellerProvince; // [BARU]: Provinsi Toko Showroom Seller
   final String category; // 1 dari 17 Kategori Resmi
   final String subCategory; // Default string kosong
   final String title;
@@ -381,6 +433,7 @@ class MarketplaceProductModel {
   final int viewsCount;
   final int sharesCount;
   final int likesCount;
+  final Map<String, String>? subtitles; // [BARU]: Peta URL WebVTT {"id": "url...", "en": "url..."}
   final DateTime createdAt;
   final DateTime? updatedAt;
 
@@ -391,6 +444,7 @@ class MarketplaceProductModel {
     required this.sellerPhone,
     this.sellerAvatarUrl = '',
     this.sellerCity = '',
+    this.sellerProvince = '',
     required this.category,
     this.subCategory = '',
     required this.title,
@@ -405,14 +459,43 @@ class MarketplaceProductModel {
     this.viewsCount = 0,
     this.sharesCount = 0,
     this.likesCount = 0,
+    this.subtitles,
     required this.createdAt,
     this.updatedAt,
   });
 
   CarAttributesModel get carAttributes => CarAttributesModel.fromMap(attributes);
 
+  /// [CERDAS & EKSKLUSIF]: Deteksi murni penawaran layanan JASA (Anti-Regresi Barang & Properti)
+  bool get isServiceProduct {
+    // 1. Jika produk barang umum (memiliki jenis_produk atau stok), PASTI BUKAN JASA!
+    if (attributes.containsKey('jenis_produk') || attributes.containsKey('stok')) {
+      return false;
+    }
+
+    // 2. Jika kendaraan atau properti, PASTI BUKAN JASA!
+    if (attributes.containsKey('nomor_polisi') ||
+        attributes.containsKey('jenis_properti') ||
+        attributes.containsKey('luas_tanah')) {
+      return false;
+    }
+
+    // 3. Murni kriteria layanan jasa
+    final cat = category.toLowerCase().trim();
+    if (cat == 'jasa' || cat.contains('jasa') || cat.contains('service')) return true;
+
+    final jenisJasa = attributes['jenis_jasa']?.toString().trim() ?? '';
+    if (jenisJasa.isNotEmpty) return true;
+
+    return false;
+  }
+
   bool get isReady => status == 'READY' && audioUrl.isNotEmpty && imageUrls.isNotEmpty;
-  bool get isSoldOut => status == 'SOLD_OUT';
+
+  /// [PROTEKSI DUAL]: Hanya produk Jasa yang tidak bisa Sold Out, produk Barang/Kendaraan/Properti tetap bisa Sold Out
+  bool get isSoldOut => !isServiceProduct && status == 'SOLD_OUT';
+
+  bool get hasSubtitles => subtitles != null && subtitles!.isNotEmpty;
 
   factory MarketplaceProductModel.fromFirestore(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
@@ -435,6 +518,16 @@ class MarketplaceProductModel {
       parsedImages = rawImages.map((e) => e.toString()).toList();
     }
 
+    // Deserialisasi Peta Subtitle (Aman dari null pointer)
+    Map<String, String>? parsedSubtitles;
+    if (map['subtitles'] != null && map['subtitles'] is Map) {
+      parsedSubtitles = Map<String, String>.from(
+        (map['subtitles'] as Map).map(
+          (key, value) => MapEntry(key.toString(), value.toString()),
+        ),
+      );
+    }
+
     return MarketplaceProductModel(
       id: docId,
       sellerId: map['seller_id']?.toString() ?? '',
@@ -442,6 +535,7 @@ class MarketplaceProductModel {
       sellerPhone: map['seller_phone'] ?? '',
       sellerAvatarUrl: map['seller_avatar_url'] ?? '',
       sellerCity: map['seller_city'] ?? '',
+      sellerProvince: map['seller_province'] ?? map['province'] ?? '',
       category: map['category'] ?? MarketplaceCategoryRegistry.categoryKendaraanRoda4,
       subCategory: map['sub_category'] ?? '',
       title: map['title'] ?? '',
@@ -458,6 +552,7 @@ class MarketplaceProductModel {
       viewsCount: (map['views_count'] as num?)?.toInt() ?? 0,
       sharesCount: (map['shares_count'] as num?)?.toInt() ?? 0,
       likesCount: (map['likes_count'] as num?)?.toInt() ?? 0,
+      subtitles: parsedSubtitles,
       createdAt: parsedDate,
       updatedAt: (map['updated_at'] is Timestamp) ? (map['updated_at'] as Timestamp).toDate() : null,
     );
@@ -470,6 +565,7 @@ class MarketplaceProductModel {
       'seller_phone': sellerPhone,
       'seller_avatar_url': sellerAvatarUrl,
       'seller_city': sellerCity,
+      'seller_province': sellerProvince,
       'category': category,
       'sub_category': subCategory,
       'title': title,
@@ -484,6 +580,7 @@ class MarketplaceProductModel {
       'views_count': viewsCount,
       'shares_count': sharesCount,
       'likes_count': likesCount,
+      'subtitles': subtitles,
       'created_at': Timestamp.fromDate(createdAt),
       'updated_at': FieldValue.serverTimestamp(),
     };
@@ -496,6 +593,7 @@ class MarketplaceProductModel {
     String? sellerPhone,
     String? sellerAvatarUrl,
     String? sellerCity,
+    String? sellerProvince,
     String? category,
     String? subCategory,
     String? title,
@@ -510,6 +608,7 @@ class MarketplaceProductModel {
     int? viewsCount,
     int? sharesCount,
     int? likesCount,
+    Map<String, String>? subtitles,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -520,6 +619,7 @@ class MarketplaceProductModel {
       sellerPhone: sellerPhone ?? this.sellerPhone,
       sellerAvatarUrl: sellerAvatarUrl ?? this.sellerAvatarUrl,
       sellerCity: sellerCity ?? this.sellerCity,
+      sellerProvince: sellerProvince ?? this.sellerProvince,
       category: category ?? this.category,
       subCategory: subCategory ?? this.subCategory,
       title: title ?? this.title,
@@ -534,9 +634,104 @@ class MarketplaceProductModel {
       viewsCount: viewsCount ?? this.viewsCount,
       sharesCount: sharesCount ?? this.sharesCount,
       likesCount: likesCount ?? this.likesCount,
+      subtitles: subtitles ?? this.subtitles,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
+  }
+}
+//............................................................................//
+
+//No ke-5....................................................................//
+//MODEL PERMOHONAN HAPUS PRODUK MARKETPLACE (ADMIN & SUB-ADMIN APPROVAL)     //
+class MarketplaceDeleteRequestModel {
+  final String id; // Document ID Tiket Permohonan
+  final String productId; // ID Produk yang diajukan untuk dihapus
+  final String sellerId; // ID Toko Pemilik Produk
+  final String sellerName; // Nama Toko
+  final String productTitle; // Judul Produk
+  final double productPrice; // Harga Jual Produk
+  final String productImageUrl; // Foto Utama Produk
+  final String category; // Kategori Produk
+  final String sellerCity; // Kota Lokasi Toko
+  final String deleteReason; // Alasan Penghapusan oleh Seller
+  final String status; // 'PENDING', 'APPROVED', 'REJECTED'
+  final DateTime createdAt;
+  final DateTime? reviewedAt;
+  final String? reviewedBy; // Email Admin/Sub-Admin Peninjau
+  final String? rejectReason; // Alasan Penolakan dari Admin/Sub-Admin
+
+  const MarketplaceDeleteRequestModel({
+    required this.id,
+    required this.productId,
+    required this.sellerId,
+    required this.sellerName,
+    required this.productTitle,
+    required this.productPrice,
+    this.productImageUrl = '',
+    this.category = '',
+    this.sellerCity = '',
+    required this.deleteReason,
+    this.status = 'PENDING',
+    required this.createdAt,
+    this.reviewedAt,
+    this.reviewedBy,
+    this.rejectReason,
+  });
+
+  bool get isPending => status == 'PENDING';
+  bool get isApproved => status == 'APPROVED';
+  bool get isRejected => status == 'REJECTED';
+
+  factory MarketplaceDeleteRequestModel.fromFirestore(DocumentSnapshot doc) {
+    final data = doc.data() as Map<String, dynamic>? ?? {};
+    return MarketplaceDeleteRequestModel.fromMap(data, doc.id);
+  }
+
+  factory MarketplaceDeleteRequestModel.fromMap(Map<String, dynamic> map, String docId) {
+    DateTime parseDate(dynamic val) {
+      if (val is Timestamp) return val.toDate();
+      if (val is String) return DateTime.tryParse(val) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    return MarketplaceDeleteRequestModel(
+      id: docId,
+      productId: map['product_id']?.toString() ?? '',
+      sellerId: map['seller_id']?.toString() ?? '',
+      sellerName: map['seller_name']?.toString() ?? 'Toko',
+      productTitle: map['product_title']?.toString() ?? 'Produk',
+      productPrice: (map['product_price'] is num) ? (map['product_price'] as num).toDouble() : 0.0,
+      productImageUrl: map['product_image_url']?.toString() ?? '',
+      category: map['category']?.toString() ?? '',
+      sellerCity: map['seller_city']?.toString() ?? '',
+      deleteReason: map['delete_reason']?.toString() ?? '',
+      status: map['status']?.toString() ?? 'PENDING',
+      createdAt: parseDate(map['created_at']),
+      reviewedAt: map['reviewed_at'] != null ? parseDate(map['reviewed_at']) : null,
+      reviewedBy: map['reviewed_by']?.toString(),
+      rejectReason: map['reject_reason']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'request_id': id,
+      'product_id': productId,
+      'seller_id': sellerId,
+      'seller_name': sellerName,
+      'product_title': productTitle,
+      'product_price': productPrice,
+      'product_image_url': productImageUrl,
+      'category': category,
+      'seller_city': sellerCity,
+      'delete_reason': deleteReason,
+      'status': status,
+      'created_at': Timestamp.fromDate(createdAt),
+      'reviewed_at': reviewedAt != null ? Timestamp.fromDate(reviewedAt!) : null,
+      'reviewed_by': reviewedBy,
+      'reject_reason': rejectReason,
+    };
   }
 }
 //............................................................................//

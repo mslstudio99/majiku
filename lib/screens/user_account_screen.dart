@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers/user_provider.dart';
 import '../view_model/auth_view_model.dart';
 import '../providers/config_provider.dart';
+import 'sub_admin_management_screen.dart'; // [BARU]: Layar Kelola Sub-Admin Pusat
 
 // --- [MYTUBE] Impor Layar Portal Hub, Approval, Upgrade & Content Management Admin ---
 import '../entertainment/mytube/screens/mytube_admin_portal_screen.dart';
@@ -20,12 +21,14 @@ import '../entertainment/mytube/screens/mytube_approval_screen.dart';
 import '../entertainment/mytube/screens/mytube_account_upgrade.dart';
 import '../entertainment/mytube/screens/content_management_screen.dart';
 
-// --- [MARKETPLACE] Impor Seller Studio ---
+// --- [MARKETPLACE] Impor Seller Studio, Upgrade & Approval Admin/Sub-Admin ---
 import '../entertainment/marketplace/screens/seller_studio_screen.dart';
+import '../entertainment/marketplace/screens/marketplace_account_upgrade.dart';
+import '../entertainment/marketplace/screens/marketplace_content_approval_screen.dart'; // [BARU]: Layar Persetujuan Hapus Konten Marketplace
 //............................................................................//
 
 //No ke-2....................................................................//
-//WIDGET CLASS & HELPERS                                                     //
+//WIDGET CLASS & HELPERS (ROLE BADGES & PORTAL BUTTONS WITH SUB-ADMIN)       //
 class UserAccountScreen extends ConsumerWidget {
   const UserAccountScreen({super.key});
 
@@ -84,20 +87,49 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Helper Tampilan Badge Peran Resmi (Role)
-  Widget _buildRoleBadgeRow(String title, String role, {required bool isIndo}) {
+  // [RESMI]: Helper Tampilan Badge Peran Lengkap (ADMIN, SUB-ADMIN, CREATOR, SELLER, SUB-SELLER, USER)
+  Widget _buildRoleBadgeRow(
+    String title,
+    String role, {
+    bool isSeller = false,
+    bool isAdmin = false,
+    bool isSubAdmin = false,
+    bool isSubSeller = false,
+  }) {
     Color badgeColor = Colors.blueGrey;
-    String badgeLabel = isIndo ? 'PENGGUNA' : 'USER';
+    String badgeLabel = 'USER';
     IconData badgeIcon = Icons.person_outline;
 
-    final lowerRole = role.toLowerCase();
-    if (lowerRole == 'admin' || lowerRole == 'mytube_admin') {
-      badgeColor = const Color(0xFF6366F1); // Royal Indigo Admin
-      badgeLabel = isIndo ? 'ADMIN PUSAT' : 'CENTRAL ADMIN';
+    final lowerRole = role.toLowerCase().trim();
+
+    // 1. Admin Utama / Superadmin (Royal Indigo)
+    if (isAdmin) {
+      badgeColor = const Color(0xFF6366F1);
+      badgeLabel = 'ADMIN';
       badgeIcon = Icons.admin_panel_settings_rounded;
-    } else if (lowerRole == 'creator') {
-      badgeColor = const Color(0xFF10B981); // Emerald Creator
-      badgeLabel = isIndo ? 'KREATOR MYTUBE' : 'MYTUBE CREATOR';
+    }
+    // 2. Sub-Admin Pusat (Purple Accent)
+    else if (isSubAdmin || lowerRole.contains('sub-admin')) {
+      badgeColor = const Color(0xFF818CF8);
+      badgeLabel = 'SUB ADMIN';
+      badgeIcon = Icons.security_rounded;
+    }
+    // 3. Sub-Seller Toko (Teal Accent)
+    else if (isSubSeller || lowerRole.contains('sub-seller')) {
+      badgeColor = Colors.tealAccent;
+      badgeLabel = 'SUB SELLER';
+      badgeIcon = Icons.badge_rounded;
+    }
+    // 4. Pemilik Toko / Seller (Amber Accent)
+    else if (isSeller || lowerRole.contains('seller')) {
+      badgeColor = Colors.amberAccent;
+      badgeLabel = 'SELLER';
+      badgeIcon = Icons.storefront_rounded;
+    }
+    // 5. Kreator MyTube (Emerald Green)
+    else if (lowerRole.contains('creator')) {
+      badgeColor = const Color(0xFF10B981);
+      badgeLabel = 'CREATOR';
       badgeIcon = Icons.verified_rounded;
     }
 
@@ -115,7 +147,7 @@ class UserAccountScreen extends ConsumerWidget {
             decoration: BoxDecoration(
               color: badgeColor.withOpacity(0.18),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: badgeColor.withOpacity(0.8), width: 1),
+              border: Border.all(color: badgeColor, width: 1),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -176,41 +208,41 @@ class UserAccountScreen extends ConsumerWidget {
           child: Padding(
             padding: const EdgeInsets.all(16.0),
             child: Row(
-               children: [
-                 Container(
-                   padding: const EdgeInsets.all(12),
-                   decoration: BoxDecoration(
-                     color: Colors.white.withOpacity(0.2),
-                     shape: BoxShape.circle,
-                   ),
-                   child: Icon(icon, color: Colors.white, size: 28),
-                 ),
-                 const SizedBox(width: 16),
-                 Expanded(
-                   child: Column(
-                     crossAxisAlignment: CrossAxisAlignment.start,
-                     children: [
-                       Text(
-                         title,
-                         style: const TextStyle(
-                           fontWeight: FontWeight.bold, 
-                           fontSize: 16,
-                           color: Colors.white,
-                         ),
-                       ),
-                       const SizedBox(height: 4),
-                       Text(
-                         subtitle,
-                         style: const TextStyle(
-                           color: Colors.white70,
-                           fontSize: 13,
-                         ),
-                       ),
-                     ],
-                   ),
-                 ),
-                 const Icon(Icons.open_in_new, color: Colors.white70, size: 20),
-               ],
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: Colors.white, size: 28),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold, 
+                          fontSize: 16,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        subtitle,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.open_in_new, color: Colors.white70, size: 20),
+              ],
             ),
           ),
         ),
@@ -218,7 +250,121 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Tombol 1: Mytube Creator Studio (Bisa Diakses Creator & Admin)
+  // [BARU & EKSKLUSIF ADMIN UTAMA]: Tombol Kelola & Tambah Sub-Admin Pusat
+  Widget _buildSubAdminPortalButton({
+    required BuildContext context,
+    required bool isIndo,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF818CF8).withOpacity(0.7),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF6366F1).withOpacity(0.2),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          )
+        ],
+      ),
+      child: Material(
+        color: const Color(0xFF1E1E24),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          splashColor: const Color(0xFF818CF8).withOpacity(0.2),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const SubAdminManagementScreen(),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF818CF8).withOpacity(0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.admin_panel_settings_rounded,
+                    color: Color(0xFF818CF8),
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _t(isIndo, 'Manage Sub-Admins', 'Tambah & Kelola Sub-Admin'),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                                color: Color(0xFF818CF8),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF6366F1).withOpacity(0.3),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'MASTER',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _t(
+                          isIndo,
+                          'Appoint and manage operational Sub-Admins for Majiku',
+                          'Tunjuk dan kelola staf Sub-Admin operasional Majiku',
+                        ),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_forward_ios,
+                  color: Color(0xFF818CF8),
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 1. Tombol: Studio Kreator (MyTube)
   Widget _buildAdminPortalButton({
     required BuildContext context,
     required bool isIndo,
@@ -259,8 +405,8 @@ class UserAccountScreen extends ConsumerWidget {
                   content: Text(
                     _t(
                       isIndo,
-                      'Access Denied: Creator or Admin membership required.',
-                      'Akses Ditolak: Membutuhkan status keanggotaan Creator atau Admin.',
+                      'Access Denied: CREATOR, SUB-ADMIN, or ADMIN status required.',
+                      'Akses Ditolak: Membutuhkan status CREATOR, SUB-ADMIN, atau ADMIN.',
                     ),
                   ),
                   backgroundColor: Colors.redAccent,
@@ -295,7 +441,7 @@ class UserAccountScreen extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              _t(isIndo, 'Mytube Creator Studio', 'Studio Creator Mytube'),
+                              _t(isIndo, 'Creator Studio', 'Studio Kreator'),
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -314,7 +460,7 @@ class UserAccountScreen extends ConsumerWidget {
                       Text(
                         hasAccess
                             ? _t(isIndo, 'Upload & manage your channel videos', 'Unggah & kelola video saluran Anda')
-                            : _t(isIndo, 'Creator or Admin membership required', 'Perlu status Creator atau Admin'),
+                            : _t(isIndo, 'CREATOR or ADMIN status required', 'Perlu status CREATOR atau ADMIN'),
                         style: TextStyle(
                           color: hasAccess ? Colors.white70 : Colors.white30,
                           fontSize: 12,
@@ -336,7 +482,7 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Tombol 2: Pusat Persetujuan & Moderasi Konten
+  // 2. Tombol: Persetujuan Edit Konten Mytube (Admin & Sub-Admin)
   Widget _buildApprovalPortalButton({
     required BuildContext context,
     required bool isIndo,
@@ -395,7 +541,7 @@ class UserAccountScreen extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              _t(isIndo, 'Content Approval', 'Persetujuan Konten'),
+                              _t(isIndo, 'MyTube Content Edit Approval', 'Persetujuan Edit Konten Mytube'),
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -412,7 +558,7 @@ class UserAccountScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Text(
-                              'Admin Pusat',
+                              'ADMIN',
                               style: TextStyle(
                                 color: Color(0xFF93C5FD),
                                 fontSize: 10,
@@ -450,7 +596,7 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Tombol 3: Pendaftaran & Manajemen Akun Creator
+  // 3. Tombol: Manajemen Akun Kreator (Admin & Sub-Admin)
   Widget _buildUpgradePortalButton({
     required BuildContext context,
     required bool isIndo,
@@ -509,7 +655,7 @@ class UserAccountScreen extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              _t(isIndo, 'Account Management', 'Manajemen Akun'),
+                              _t(isIndo, 'Creator Account Management', 'Manajemen Akun Kreator'),
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -526,7 +672,7 @@ class UserAccountScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Text(
-                              'Admin Pusat',
+                              'ADMIN',
                               style: TextStyle(
                                 color: Color(0xFFA7F3D0),
                                 fontSize: 10,
@@ -540,8 +686,8 @@ class UserAccountScreen extends ConsumerWidget {
                       Text(
                         _t(
                           isIndo,
-                          'Manage creator memberships & upgrade user accounts',
-                          'Kelola keanggotaan creator & upgrade status user',
+                          'Manage creator memberships & approve user accounts',
+                          'Kelola keanggotaan CREATOR & setujui status user',
                         ),
                         style: const TextStyle(
                           color: Colors.white70,
@@ -564,7 +710,7 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Tombol 4: Manajemen Konten & Auditor Saluran (Khusus Admin)
+  // 4. Tombol: Daftar Channel (Admin & Sub-Admin)
   Widget _buildContentManagementButton({
     required BuildContext context,
     required bool isIndo,
@@ -623,7 +769,7 @@ class UserAccountScreen extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              _t(isIndo, 'Content Management', 'Manajemen Konten'),
+                              _t(isIndo, 'Channel Directory', 'Daftar Channel'),
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -640,7 +786,7 @@ class UserAccountScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Text(
-                              'Admin Pusat',
+                              'ADMIN',
                               style: TextStyle(
                                 color: Color(0xFFFDE68A),
                                 fontSize: 10,
@@ -678,8 +824,161 @@ class UserAccountScreen extends ConsumerWidget {
     );
   }
 
-  // Tombol 5 - Marketplace Seller Studio (Area Penjual)
+  // 1. Tombol: Studio Seller (Marketplace)
   Widget _buildMarketplaceStudioButton({
+    required BuildContext context,
+    required bool isIndo,
+    required bool hasAccess,
+    bool isSubSeller = false,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: hasAccess
+              ? (isSubSeller ? Colors.tealAccent.withOpacity(0.7) : Colors.amberAccent.withOpacity(0.7))
+              : Colors.white12,
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: hasAccess
+                ? (isSubSeller ? Colors.tealAccent.withOpacity(0.18) : Colors.amberAccent.withOpacity(0.18))
+                : Colors.black26,
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          )
+        ],
+      ),
+      child: Material(
+        color: hasAccess
+            ? (isSubSeller ? const Color(0xFF142422) : const Color(0xFF261E14))
+            : const Color(0xFF1E1E24),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          splashColor: isSubSeller ? Colors.tealAccent.withOpacity(0.2) : Colors.amberAccent.withOpacity(0.2),
+          onTap: () {
+            if (hasAccess) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (context) => const SellerStudioScreen(),
+                ),
+              );
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    _t(
+                      isIndo,
+                      'Access Denied: SELLER, SUB-SELLER, or ADMIN status required.',
+                      'Akses Ditolak: Membutuhkan status SELLER, SUB-SELLER, atau ADMIN.',
+                    ),
+                  ),
+                  backgroundColor: Colors.redAccent,
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              );
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: hasAccess
+                        ? (isSubSeller ? Colors.tealAccent.withOpacity(0.2) : Colors.amberAccent.withOpacity(0.2))
+                        : Colors.white10,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    hasAccess
+                        ? (isSubSeller ? Icons.badge_rounded : Icons.store_mall_directory_rounded)
+                        : Icons.lock_outline,
+                    color: hasAccess
+                        ? (isSubSeller ? Colors.tealAccent : Colors.amberAccent)
+                        : Colors.white38,
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _t(isIndo, 'Seller Studio', 'Studio Seller'),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                                color: hasAccess
+                                    ? (isSubSeller ? Colors.tealAccent : Colors.amberAccent)
+                                    : Colors.white60,
+                              ),
+                            ),
+                          ),
+                          if (hasAccess) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: isSubSeller
+                                    ? Colors.tealAccent.withOpacity(0.25)
+                                    : Colors.amberAccent.withOpacity(0.25),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                isSubSeller ? 'SUB SELLER' : 'SELLER',
+                                style: TextStyle(
+                                  color: isSubSeller ? Colors.tealAccent : Colors.amberAccent,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        hasAccess
+                            ? (isSubSeller
+                                ? _t(isIndo, 'Manage products, chats, and stock as assistant', 'Bantu kelola produk, chat & stok unit toko')
+                                : _t(isIndo, 'Manage your showroom, catalog, and buyer inquiries', 'Kelola showroom, katalog produk, dan pesan pembeli'))
+                            : _t(isIndo, 'SELLER, SUB-SELLER, or ADMIN status required', 'Perlu status SELLER, SUB-SELLER, atau ADMIN'),
+                        style: TextStyle(
+                          color: hasAccess ? Colors.white70 : Colors.white30,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.arrow_forward_ios,
+                  color: hasAccess
+                      ? (isSubSeller ? Colors.tealAccent : Colors.amberAccent)
+                      : Colors.white24,
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 2. Tombol: Persetujuan Edit Konten Marketplace (Admin & Sub-Admin)
+  Widget _buildMarketplaceApprovalPortalButton({
     required BuildContext context,
     required bool isIndo,
   }) {
@@ -688,19 +987,133 @@ class UserAccountScreen extends ConsumerWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: Colors.amberAccent.withOpacity(0.7),
+          color: Colors.redAccent.withOpacity(0.6),
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.amberAccent.withOpacity(0.18),
+            color: Colors.redAccent.withOpacity(0.2),
             blurRadius: 12,
             offset: const Offset(0, 4),
           )
         ],
       ),
       child: Material(
-        color: const Color(0xFF261E14),
+        color: const Color(0xFF241416),
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          splashColor: Colors.redAccent.withOpacity(0.2),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => const MarketplaceContentApprovalScreen(),
+              ),
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.redAccent.withOpacity(0.2),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.gavel_rounded,
+                    color: Colors.redAccent,
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _t(isIndo, 'Marketplace Content Edit Approval', 'Persetujuan Edit Konten Marketplace'),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 15,
+                                color: Colors.redAccent,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withOpacity(0.25),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: const Text(
+                              'ADMIN',
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _t(
+                          isIndo,
+                          'Review and approve seller product deletion requests',
+                          'Tinjau & setujui permohonan hapus produk dari seller',
+                        ),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.arrow_forward_ios,
+                  color: Colors.redAccent,
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 3. Tombol: Manajemen Akun Seller (Admin & Sub-Admin)
+  Widget _buildMarketplaceUpgradePortalButton({
+    required BuildContext context,
+    required bool isIndo,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.amberAccent.withOpacity(0.6),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.amberAccent.withOpacity(0.2),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          )
+        ],
+      ),
+      child: Material(
+        color: const Color(0xFF241C12),
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
@@ -708,7 +1121,7 @@ class UserAccountScreen extends ConsumerWidget {
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (context) => const SellerStudioScreen(),
+                builder: (context) => const MarketplaceAccountUpgradeScreen(),
               ),
             );
           },
@@ -737,7 +1150,7 @@ class UserAccountScreen extends ConsumerWidget {
                         children: [
                           Flexible(
                             child: Text(
-                              _t(isIndo, 'Marketplace Seller Studio', 'Studio Seller Marketplace'),
+                              _t(isIndo, 'Seller Account Management', 'Manajemen Akun Seller'),
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -754,7 +1167,7 @@ class UserAccountScreen extends ConsumerWidget {
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: const Text(
-                              'SELLER',
+                              'ADMIN',
                               style: TextStyle(
                                 color: Colors.amberAccent,
                                 fontSize: 10,
@@ -768,8 +1181,8 @@ class UserAccountScreen extends ConsumerWidget {
                       Text(
                         _t(
                           isIndo,
-                          'Manage your showroom, catalog, and buyer inquiries',
-                          'Kelola showroom, katalog produk, dan pesan pembeli',
+                          'Manage seller memberships, verify stores & approve merchant accounts',
+                          'Kelola keanggotaan SELLER, verifikasi toko & setujui akun penjual',
                         ),
                         style: const TextStyle(
                           color: Colors.white70,
@@ -836,7 +1249,7 @@ class UserAccountScreen extends ConsumerWidget {
 //............................................................................//
 
 //No ke-5....................................................................//
-//STATE DATA (SUCCESS) & MAIN UI (PEMISAHAN ADMIN & SELLER AREA)           //
+//STATE DATA (SUCCESS) & MAIN UI (3 AREA: ADMIN PUSAT, MYTUBE, MARKETPLACE)   //
         data: (user) {
           if (user.uid.isEmpty) {
             return Center(
@@ -844,9 +1257,15 @@ class UserAccountScreen extends ConsumerWidget {
             );
           }
 
-          // [PIPA ROLE MURNI]: Evaluasi otorisasi menggunakan getter cerdas AppUser
-          final isAdmin = user.isAdmin;
-          final isCreator = user.isCreator;
+          // [EVALUASI OTORISASI BERJENJANG DARI MODEL APPUSER]:
+          final bool isSuperAdmin = user.isSuperAdmin;
+          final bool isSubAdmin = user.isSubAdmin;
+          final bool hasAdminPrivileges = user.hasAdminPrivileges;
+          final bool isCreator = user.isCreator;
+          final bool isSeller = user.isSellerRole;
+
+          final lowerRole = user.role.toLowerCase().trim();
+          final bool isSubSeller = lowerRole.contains('sub-seller');
 
           return ListView(
             padding: const EdgeInsets.all(24.0),
@@ -860,15 +1279,18 @@ class UserAccountScreen extends ConsumerWidget {
               _buildInfoRow('Email', user.email),
               const Divider(),
 
-              // [BARIS 1: PERAN / ROLE]: Hak Akses Otoritas Sistem MyTube
+              // [BARIS 1: PERAN / ROLE]: Hak Akses Otoritas Sistem (ADMIN, SUB-ADMIN, CREATOR, SELLER, SUB-SELLER, USER)
               _buildRoleBadgeRow(
                 _t(isIndo, 'System Role', 'Peran / Hak Akses'),
                 user.role,
-                isIndo: isIndo,
+                isAdmin: isSuperAdmin,
+                isSubAdmin: isSubAdmin,
+                isSeller: isSeller,
+                isSubSeller: isSubSeller,
               ),
               const Divider(),
               
-              // [BARIS 2: MEMBERSHIP TIER]: Paket Langganan Billing Majiku (Bebas Mandiri)
+              // [BARIS 2: MEMBERSHIP TIER]: Paket Langganan Billing Majiku
               _buildInfoRow(
                 _t(isIndo, 'Membership Tier', 'Paket Langganan'),
                 user.userTier.toUpperCase(),
@@ -940,59 +1362,97 @@ class UserAccountScreen extends ConsumerWidget {
                 color: Colors.green,
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 28),
 
-              // --- Bagian Akses Portal Admin & Kreator (MyTube) ---
+              // ===============================================================
+              // [AREA 1]: AREA ADMIN PUSAT (SUPERADMIN ONLY)
+              // ===============================================================
+              if (isSuperAdmin) ...[
+                Text(
+                  _t(isIndo, 'Central Admin Area', 'Area Admin Pusat'),
+                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF818CF8)),
+                ),
+                const SizedBox(height: 16),
+                
+                // Menu Eksklusif Superadmin: Tambah & Kelola Sub-Admin
+                _buildSubAdminPortalButton(
+                  context: context,
+                  isIndo: isIndo,
+                ),
+                const SizedBox(height: 28),
+              ],
+
+              // ===============================================================
+              // [AREA 2]: AREA ADMIN & KREATOR (MYTUBE)
+              // ===============================================================
               Text(
-                _t(isIndo, 'Admin & Creator Area', 'Area Admin & Kreator'),
+                _t(isIndo, 'Admin & Creator Area (MyTube)', 'Area Admin & Kreator (MyTube)'),
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 16),
               
-              // 1. Tombol Studio Creator (Emas: Terbuka untuk status 'creator' & 'admin')
+              // 1. Studio Kreator (Terbuka untuk Kreator & Admin Privileges)
               _buildAdminPortalButton(
                 context: context,
                 isIndo: isIndo,
                 hasAccess: isCreator,
               ),
 
-              // 2. Tombol Pusat Persetujuan & Moderasi (ROYAL BLUE: Terbuka mutlak untuk 'admin')
-              if (isAdmin)
+              // 2. Persetujuan Edit Konten Mytube (Bisa Diakses Superadmin & Sub-Admin)
+              if (hasAdminPrivileges)
                 _buildApprovalPortalButton(
                   context: context,
                   isIndo: isIndo,
                 ),
 
-              // 3. Tombol Pendaftaran & Upgrade Akun (EMERALD GREEN: Terbuka mutlak untuk 'admin')
-              if (isAdmin)
+              // 3. Manajemen Akun Kreator (Bisa Diakses Superadmin & Sub-Admin)
+              if (hasAdminPrivileges)
                 _buildUpgradePortalButton(
                   context: context,
                   isIndo: isIndo,
                 ),
 
-              // 4. Tombol Manajemen Konten & Audit Saluran (AMBER GOLD: Terbuka mutlak untuk 'admin')
-              if (isAdmin)
+              // 4. Daftar Channel (Bisa Diakses Superadmin & Sub-Admin)
+              if (hasAdminPrivileges)
                 _buildContentManagementButton(
                   context: context,
                   isIndo: isIndo,
                 ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 28),
 
-              // --- [BARU]: Bagian Akses Admin & Seller (Marketplace) ---
+              // ===============================================================
+              // [AREA 3]: AREA ADMIN & PENJUAL (MARKETPLACE)
+              // ===============================================================
               Text(
-                _t(isIndo, 'Admin & Seller Area', 'Area Admin & Penjual'),
+                _t(isIndo, 'Admin & Seller Area (Marketplace)', 'Area Admin & Penjual (Marketplace)'),
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 16),
 
-              // Tombol Marketplace Seller Studio (Studio Toko & Jualan)
+              // 1. Studio Seller (Seller, Sub-Seller, Superadmin & Sub-Admin)
               _buildMarketplaceStudioButton(
                 context: context,
                 isIndo: isIndo,
+                hasAccess: isSeller,
+                isSubSeller: isSubSeller,
               ),
+
+              // 2. Persetujuan Edit Konten Marketplace (Khusus Superadmin & Sub-Admin)
+              if (hasAdminPrivileges)
+                _buildMarketplaceApprovalPortalButton(
+                  context: context,
+                  isIndo: isIndo,
+                ),
+
+              // 3. Manajemen Akun Seller (Bisa Diakses Superadmin & Sub-Admin)
+              if (hasAdminPrivileges)
+                _buildMarketplaceUpgradePortalButton(
+                  context: context,
+                  isIndo: isIndo,
+                ),
               
-              const SizedBox(height: 16),
+              const SizedBox(height: 20),
             ],
           );
         },

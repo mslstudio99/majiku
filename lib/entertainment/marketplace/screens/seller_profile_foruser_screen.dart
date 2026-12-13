@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:url_launcher/url_launcher.dart'; // [BARU]: Pemicu Tautan Google Maps Eksternal
 
 import '../../../providers/config_provider.dart';
 import '../models/marketplace_model.dart';
@@ -167,7 +168,7 @@ class _SellerProfileForuserScreenState
 //............................................................................//
 
 //No ke-3....................................................................//
-//MAIN BUILD & NESTED SCROLL VIEW                                            //
+//MAIN BUILD & NESTED SCROLL VIEW (WITH REALTIME PRODUCT COUNT STREAM)       //
   @override
   Widget build(BuildContext context) {
     final currentLocale = ref.watch(appLanguageProvider);
@@ -184,7 +185,7 @@ class _SellerProfileForuserScreenState
           onPressed: () => Navigator.of(context).pop(),
         ),
         title: Text(
-          widget.initialStoreName != null ? widget.initialStoreName! : 'Showroom',
+          widget.initialStoreName != null ? widget.initialStoreName! : (isIndo ? 'Profil Toko' : 'Store Profile'),
           style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
@@ -195,50 +196,66 @@ class _SellerProfileForuserScreenState
           final seller = snapshot.data ??
               MarketplaceSellerModel.empty(
                 widget.sellerKey,
-                defaultName: widget.initialStoreName ?? 'Showroom',
+                defaultName: widget.initialStoreName ?? 'Toko',
                 defaultAvatar: widget.initialAvatarUrl ?? '',
               );
 
-          return NestedScrollView(
-            headerSliverBuilder: (context, innerBoxIsScrolled) {
-              return [
-                SliverToBoxAdapter(
-                  child: _buildStoreHeader(seller, t, isIndo),
-                ),
-                SliverPersistentHeader(
-                  pinned: true,
-                  delegate: _SliverAppBarDelegate(
-                    TabBar(
-                      controller: _tabController,
-                      indicatorColor: Colors.amberAccent,
-                      labelColor: Colors.amberAccent,
-                      unselectedLabelColor: Colors.white60,
-                      labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                      tabs: [
-                        Tab(
-                          icon: const Icon(Icons.directions_car_rounded, size: 18),
-                          text: t('Ready Stock', 'Tersedia (Ready)'),
-                        ),
-                        Tab(
-                          icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
-                          text: t('Sold Out', 'Terjual (Sold Out)'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ];
-            },
-            body: TabBarView(
-              controller: _tabController,
-              children: [
-                // TAB 1: UNIT TERSEDIA (READY STOCK)
-                _buildStoreProductsTab(sellerId: seller.sellerId, isSoldTab: false, t: t),
+          // [SINKRONISASI REALTIME PRODUK]: Stream seluruh produk toko untuk hitung riil
+          return StreamBuilder<List<MarketplaceProductModel>>(
+            stream: _service.streamSellerProducts(seller.sellerId),
+            builder: (context, productsSnapshot) {
+              final allSellerProducts = productsSnapshot.data ?? [];
+              final int realTotalProducts = allSellerProducts.isNotEmpty
+                  ? allSellerProducts.length
+                  : (seller.totalProducts > 0 ? seller.totalProducts : 0);
 
-                // TAB 2: UNIT TERJUAL (SOLD OUT)
-                _buildStoreProductsTab(sellerId: seller.sellerId, isSoldTab: true, t: t),
-              ],
-            ),
+              return NestedScrollView(
+                headerSliverBuilder: (context, innerBoxIsScrolled) {
+                  return [
+                    SliverToBoxAdapter(
+                      child: _buildStoreHeader(
+                        seller: seller,
+                        totalProductsCount: realTotalProducts,
+                        t: t,
+                        isIndo: isIndo,
+                      ),
+                    ),
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _SliverAppBarDelegate(
+                        TabBar(
+                          controller: _tabController,
+                          indicatorColor: Colors.amberAccent,
+                          labelColor: Colors.amberAccent,
+                          unselectedLabelColor: Colors.white60,
+                          labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                          tabs: [
+                            Tab(
+                              icon: const Icon(Icons.storefront_rounded, size: 18),
+                              text: t('Ready Stock', 'Tersedia (Ready)'),
+                            ),
+                            Tab(
+                              icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+                              text: t('Sold Out', 'Terjual (Sold Out)'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ];
+                },
+                body: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    // TAB 1: UNIT TERSEDIA (READY STOCK)
+                    _buildStoreProductsTab(sellerId: seller.sellerId, isSoldTab: false, t: t),
+
+                    // TAB 2: UNIT TERJUAL (SOLD OUT)
+                    _buildStoreProductsTab(sellerId: seller.sellerId, isSoldTab: true, t: t),
+                  ],
+                ),
+              );
+            },
           );
         },
       ),
@@ -247,25 +264,51 @@ class _SellerProfileForuserScreenState
 //............................................................................//
 
 //No ke-4....................................................................//
-//STORE HEADER (AVATAR SHOWROOM, STATS 2 BOX & FOLLOW/SHARE ACTIONS)           //
-  Widget _buildStoreHeader(MarketplaceSellerModel seller, String Function(String, String) t, bool isIndo) {
+//STORE HEADER (AVATAR, ALAMAT CENTER, TOMBOL FOTO TEMPAT & GOOGLE MAPS)     //
+  Widget _buildStoreHeader({
+    required MarketplaceSellerModel seller,
+    required int totalProductsCount,
+    required String Function(String, String) t,
+    required bool isIndo,
+  }) {
     final avatar = seller.avatarUrl.isNotEmpty ? seller.avatarUrl : (widget.initialAvatarUrl ?? '');
-    final name = seller.storeName.isNotEmpty ? seller.storeName : (widget.initialStoreName ?? 'Showroom');
-    final handle = seller.handle.isNotEmpty ? seller.handle : '@showroom';
+    final name = seller.storeName.isNotEmpty ? seller.storeName : (widget.initialStoreName ?? (isIndo ? 'Toko Penjual' : 'Seller Store'));
+    final handle = seller.handle.isNotEmpty ? seller.handle : '@toko';
 
     final isSelf = _currentUser != null &&
         (_currentUser!.uid == seller.ownerUid ||
             (_currentUser!.email != null && _currentUser!.email!.toLowerCase() == seller.email.toLowerCase()));
 
+    // Lokasi Wilayah Geografis (Kota & Provinsi)
+    final String cityPart = seller.city.trim();
+    final String provincePart = seller.province.trim();
+    String locationText = '';
+    if (cityPart.isNotEmpty && provincePart.isNotEmpty) {
+      locationText = '📍 $cityPart, $provincePart';
+    } else if (cityPart.isNotEmpty) {
+      locationText = '📍 $cityPart';
+    } else if (provincePart.isNotEmpty) {
+      locationText = '📍 $provincePart';
+    }
+
+    final bool hasAddress = seller.address.trim().isNotEmpty;
+    final bool hasMaps = seller.googleMapsUrl.trim().isNotEmpty;
+    final bool hasBusinessPhoto = seller.businessPhotoUrl.trim().isNotEmpty;
+
+    // Alamat lengkap toko
+    final String fullAddress = seller.district.trim().isNotEmpty
+        ? '${seller.address.trim()}, Kec. ${seller.district.trim()}'
+        : seller.address.trim();
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(16, 20, 16, 14),
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
       decoration: const BoxDecoration(
         color: Color(0xFF16161C),
         border: Border(bottom: BorderSide(color: Colors.white10, width: 0.8)),
       ),
       child: Column(
         children: [
-          // 1. Avatar Showroom Besar
+          // 1. Avatar Toko Seller
           Container(
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
@@ -290,7 +333,7 @@ class _SellerProfileForuserScreenState
           ),
           const SizedBox(height: 12),
 
-          // 2. Nama Showroom + Centang Verifikasi
+          // 2. Nama Toko + Centang Verifikasi
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -314,25 +357,157 @@ class _SellerProfileForuserScreenState
           ),
           const SizedBox(height: 4),
 
-          // 3. Handle Showroom & Kota Domisili
+          // 3. Handle Toko & Lokasi Wilayah (Kota & Provinsi)
           Text(
-            seller.city.isNotEmpty ? '$handle • 📍 ${seller.city}' : handle,
+            locationText.isNotEmpty ? '$handle • $locationText' : handle,
+            textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white54, fontSize: 13),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
 
-          // 4. Baris 2 Kotak Statistik (Total Unit & Tayangan)
+          // [KOTAK IDENTITAS FISIK]: ALAMAT RATA TENGAH, FOTO TEMPAT & LINK GOOGLE MAPS
+          if (hasAddress || hasBusinessPhoto || hasMaps)
+            Container(
+              constraints: const BoxConstraints(maxWidth: 580),
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A22),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white12, width: 0.8),
+              ),
+              child: Column(
+                children: [
+                  // A. Alamat Lengkap Toko Fisik (RATA TENGAH RAPI)
+                  if (hasAddress) ...[
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.location_on_rounded, color: Colors.amberAccent, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          t('Store Address', 'Alamat Toko'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      fullAddress,
+                      textAlign: TextAlign.center, // <-- RATA TENGAH RAPI SESUAI PERMINTAAN
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12.5,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  // B. Tombol Aksi: LIHAT FOTO TEMPAT USAHA (DI ATAS GOOGLE MAPS)
+                  if (hasBusinessPhoto) ...[
+                    InkWell(
+                      onTap: () => _showBusinessPhotoDialog(
+                        context: context,
+                        photoUrl: seller.businessPhotoUrl,
+                        storeName: name,
+                        t: t,
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.cyanAccent.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.cyanAccent.withOpacity(0.4), width: 0.8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.store_mall_directory_rounded, color: Colors.cyanAccent, size: 17),
+                            const SizedBox(width: 8),
+                            Text(
+                              t('View Store / Showroom Photo', 'Lihat Foto Tempat Usaha'),
+                              style: const TextStyle(
+                                color: Colors.cyanAccent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.visibility_rounded, color: Colors.cyanAccent, size: 14),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (hasMaps) const SizedBox(height: 10),
+                  ],
+
+                  // C. Tombol Tautan GOOGLE MAPS INTERAKTIF (DI BAWAH FOTO TEMPAT)
+                  if (hasMaps)
+                    InkWell(
+                      onTap: () async {
+                        final uri = Uri.tryParse(seller.googleMapsUrl.trim());
+                        if (uri != null && await canLaunchUrl(uri)) {
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        } else {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(t('Cannot open Google Maps URL', 'Tidak dapat membuka link Google Maps')),
+                                backgroundColor: Colors.redAccent,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amberAccent.withOpacity(0.12),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: Colors.amberAccent.withOpacity(0.4), width: 0.8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.map_rounded, color: Colors.amberAccent, size: 17),
+                            const SizedBox(width: 8),
+                            Text(
+                              t('Open in Google Maps', 'Buka di Google Maps'),
+                              style: const TextStyle(
+                                color: Colors.amberAccent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(Icons.open_in_new_rounded, color: Colors.amberAccent, size: 13),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+          // 5. Baris 2 Kotak Statistik Universal (TOTAL PRODUK & TAYANGAN TOKO)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               _buildStatBox(
-                label: t('Total Units', 'Total Unit'),
-                value: _formatCompact(seller.totalProducts),
-                icon: Icons.directions_car_rounded,
+                label: t('Total Products', 'Total Produk'),
+                value: _formatCompact(totalProductsCount),
+                icon: Icons.inventory_2_rounded,
                 iconColor: Colors.amberAccent,
               ),
               _buildStatBox(
-                label: t('Showroom Views', 'Tayangan Toko'),
+                label: t('Store Views', 'Tayangan Toko'),
                 value: _formatCompact(seller.totalViews),
                 icon: Icons.remove_red_eye_rounded,
                 iconColor: Colors.orangeAccent,
@@ -341,7 +516,7 @@ class _SellerProfileForuserScreenState
           ),
           const SizedBox(height: 18),
 
-          // 5. Tombol Aksi: Follow Toko & Share
+          // 6. Tombol Aksi: Follow Toko & Share
           Row(
             children: [
               if (!isSelf)
@@ -404,6 +579,88 @@ class _SellerProfileForuserScreenState
     );
   }
 
+  /// [MODAL DIALOG PRATINJAU FOTO TEMPAT USAHA FISIK]
+  void _showBusinessPhotoDialog({
+    required BuildContext context,
+    required String photoUrl,
+    required String storeName,
+    required String Function(String, String) t,
+  }) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: const Color(0xFF1E1E24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Bar Judul Modal
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.store_mall_directory_rounded, color: Colors.cyanAccent, size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        t('Showroom / Store Photo', 'Foto Fisik Tempat Usaha'),
+                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white70, size: 20),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(color: Colors.white12, height: 1),
+
+            // Foto Tempat Usaha Penuh
+            Container(
+              constraints: const BoxConstraints(maxHeight: 380),
+              color: Colors.black,
+              child: InteractiveViewer(
+                clipBehavior: Clip.none,
+                child: Image.network(
+                  photoUrl,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return const SizedBox(
+                      height: 220,
+                      child: Center(child: CircularProgressIndicator(color: Colors.cyanAccent)),
+                    );
+                  },
+                  errorBuilder: (_, __, ___) => const SizedBox(
+                    height: 180,
+                    child: Center(
+                      child: Icon(Icons.broken_image_rounded, color: Colors.white30, size: 48),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Footer Keterangan Toko
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Text(
+                storeName,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStatBox({
     required String label,
     required String value,
@@ -411,7 +668,7 @@ class _SellerProfileForuserScreenState
     required Color iconColor,
   }) {
     return Container(
-      width: 130,
+      width: 135,
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
       decoration: BoxDecoration(
         color: const Color(0xFF1E1E26),
@@ -420,7 +677,7 @@ class _SellerProfileForuserScreenState
       ),
       child: Column(
         children: [
-          Icon(icon, color: iconColor, size: 18),
+          Icon(icon, color: iconColor, size: 20),
           const SizedBox(height: 4),
           Text(
             value,

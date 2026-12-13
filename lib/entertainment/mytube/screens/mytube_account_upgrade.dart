@@ -576,7 +576,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
 //............................................................................//
 
 //No ke-4....................................................................//
-//MAIN BUILD, ADMIN CHANNEL CARD & SEARCH FORM                               //
+//MAIN BUILD, CHANNEL CARD & SEARCH FORM                                     //
   @override
   Widget build(BuildContext context) {
     final currentLocale = ref.watch(appLanguageProvider);
@@ -589,7 +589,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
         backgroundColor: const Color(0xFF1E1E24),
         elevation: 0,
         title: Text(
-          t('Mytube Account Governance', 'Manajemen Akun & Saluran MyTube'),
+          t('Creator Account Management', 'Manajemen Akun Kreator'),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
         ),
       ),
@@ -598,11 +598,11 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // 1. Tombol Khusus Admin (Admin Own Channel Card)
+            // 1. Tombol Inisialisasi Saluran Admin Resmi (Jika Diperlukan)
             _buildAdminOwnChannelCard(t, isIndo),
             const SizedBox(height: 22),
 
-            // 2. Baris Pencarian Email Pengguna
+            // 2. Baris Pencarian Email Pengguna (Untuk Diangkat Menjadi Kreator)
             Text(
               t('SEARCH USER ACCOUNT BY EMAIL', 'CARI AKUN PENGGUNA BERDASARKAN EMAIL'),
               style: const TextStyle(
@@ -681,32 +681,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
 
             const Divider(color: Colors.white12, height: 28),
 
-            // 3. Seksi Daftar Admin Aktif
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  t('ACTIVE ADMINS', 'DAFTAR ADMIN PUSAT AKTIF'),
-                  style: const TextStyle(
-                    color: Color(0xFF6366F1),
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1.1,
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(color: const Color(0xFF6366F1).withOpacity(0.2), borderRadius: BorderRadius.circular(6)),
-                  child: Text('ROOT ACCESS', style: TextStyle(color: Colors.indigoAccent[100], fontSize: 10, fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            _buildActiveAdminsStream(t, isIndo),
-
-            const Divider(color: Colors.white12, height: 32),
-
-            // 4. Seksi Daftar Kreator Aktif
+            // 3. Seksi Daftar Kreator Aktif (Persis Data Saluran mytube)
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -731,7 +706,7 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
 
             const Divider(color: Colors.white12, height: 32),
 
-            // 5. Seksi Daftar Saluran Non-Aktif / Ditangguhkan (Dormant Channels)
+            // 4. Seksi Daftar Saluran Non-Aktif / Terdata (Dormant Channels)
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1071,23 +1046,23 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
 //............................................................................//
 
 //No ke-6....................................................................//
-//SEKSI 1: DAFTAR ADMIN AKTIF (STREAMBUILDER)                                //
-  Widget _buildActiveAdminsStream(String Function(String, String) t, bool isIndo) {
+//ACTIVE CREATORS STREAMBUILDER                                              //
+  Widget _buildActiveCreatorsStream(String Function(String, String) t, bool isIndo) {
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: _service.streamActiveAdmins(),
+      stream: _service.streamActiveCreators(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(color: Color(0xFF6366F1))));
+          return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(color: Color(0xFF10B981))));
         }
 
-        final admins = snapshot.data ?? [];
+        final creators = snapshot.data ?? [];
 
-        if (admins.isEmpty) {
+        if (creators.isEmpty) {
           return Container(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(color: const Color(0xFF1E1E24), borderRadius: BorderRadius.circular(10)),
             child: Center(
-              child: Text(t('No active admins recorded.', 'Belum ada data admin tercatat.'), style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+              child: Text(t('No active creators yet.', 'Belum ada creator aktif.'), style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
             ),
           );
         }
@@ -1095,68 +1070,127 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
         return ListView.separated(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          itemCount: admins.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
+          itemCount: creators.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
           itemBuilder: (context, index) {
-            final a = admins[index];
-            final email = a['email'] as String? ?? '-';
-            final name = a['displayName'] as String? ?? 'Admin Pusat';
-            final channelId = a['channel_id'] as String? ?? '';
-            final createdAt = a['created_at'];
+            final c = creators[index];
+            final email = c['email'] as String? ?? '-';
+            final name = c['displayName'] as String? ?? 'Creator';
+            final uid = c['uid'] as String? ?? '-';
+            final channelId = c['channel_id'] as String? ?? '';
+            final prevTier = c['previous_tier'] as String? ?? 'free';
+            final createdAt = c['created_at'];
 
             return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: const Color(0xFF1E1E24),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFF6366F1).withOpacity(0.4)),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white10),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.shield_rounded, color: Color(0xFF6366F1), size: 22),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      CircleAvatar(
+                        radius: 17,
+                        backgroundColor: const Color(0xFF10B981).withOpacity(0.18),
+                        child: const Icon(Icons.verified, color: Color(0xFF10B981), size: 18),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                              decoration: BoxDecoration(color: Colors.amberAccent.withOpacity(0.2), borderRadius: BorderRadius.circular(4)),
-                              child: const Text('ADMIN', style: TextStyle(color: Colors.amberAccent, fontSize: 9.5, fontWeight: FontWeight.bold)),
-                            ),
+                            Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5)),
+                            const SizedBox(height: 2),
+                            Text(email, style: const TextStyle(color: Colors.white70, fontSize: 12)),
                           ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(email, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Text(
-                              channelId.isNotEmpty ? 'Channel: $channelId' : t('No Channel ID', 'Belum Ada Channel ID'),
-                              style: TextStyle(color: channelId.isNotEmpty ? Colors.cyanAccent : Colors.white30, fontSize: 11, fontFamily: 'monospace'),
+                      ),
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert_rounded, color: Colors.white70, size: 20),
+                        color: const Color(0xFF262630),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        onSelected: (val) {
+                          if (val == 'revoke') {
+                            _handleDowngradeToFree(uid, email, isIndo);
+                          } else if (val == 'transfer') {
+                            if (channelId.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(isIndo ? 'Kreator ini belum memiliki Channel ID.' : 'No Channel ID assigned.'), backgroundColor: Colors.redAccent),
+                              );
+                              return;
+                            }
+                            _handleTransferEmailDialog(channelId, email, isIndo);
+                          }
+                        },
+                        itemBuilder: (ctx) => [
+                          PopupMenuItem(
+                            value: 'revoke',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.pause_circle_outline_rounded, color: Colors.orangeAccent, size: 18),
+                                const SizedBox(width: 10),
+                                Text(t('Revoke Access', 'Cabut Akses'), style: const TextStyle(color: Colors.orangeAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              ],
                             ),
-                            if (channelId.isNotEmpty) ...[
-                              const SizedBox(width: 4),
-                              InkWell(
-                                onTap: () {
-                                  Clipboard.setData(ClipboardData(text: channelId));
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(isIndo ? 'Channel ID disalin!' : 'Channel ID copied!'), duration: const Duration(seconds: 1)),
-                                  );
-                                },
-                                child: const Icon(Icons.copy_rounded, color: Colors.cyanAccent, size: 13),
-                              ),
-                            ],
-                            const Spacer(),
-                            Text(_formatDateShort(createdAt, t), style: const TextStyle(color: Colors.white38, fontSize: 10.5)),
-                          ],
+                          ),
+                          PopupMenuItem(
+                            value: 'transfer',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.swap_horiz_rounded, color: Colors.cyanAccent, size: 18),
+                                const SizedBox(width: 10),
+                                Text(t('Change Staff Email', 'Ganti Email Petugas'), style: const TextStyle(color: Colors.cyanAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Divider(color: Colors.white10, height: 1),
+                  const SizedBox(height: 8),
+
+                  Row(
+                    children: [
+                      const Icon(Icons.tag_rounded, color: Colors.amberAccent, size: 14),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          channelId.isNotEmpty ? channelId : 'No ID',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                        ),
+                      ),
+                      if (channelId.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: channelId));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(isIndo ? 'Channel ID disalin!' : 'Channel ID copied!'), duration: const Duration(seconds: 1)),
+                            );
+                          },
+                          child: const Icon(Icons.copy_rounded, color: Colors.white54, size: 12),
                         ),
                       ],
-                    ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.06), borderRadius: BorderRadius.circular(4)),
+                        child: Text(
+                          '${prevTier.toUpperCase()} ➔ CREATOR',
+                          style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(_formatDateShort(createdAt, t), style: const TextStyle(color: Colors.white38, fontSize: 10.5)),
+                    ],
                   ),
                 ],
               ),
@@ -1170,7 +1204,6 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
 
 //No ke-7....................................................................//
 //INACTIVE CHANNELS STREAMBUILDER & STREAM HELPERS                           //
-  // [BARU]: StreamBuilder Daftar Saluran Non-Aktif (Dormant Channels)
   Widget _buildInactiveChannelsStream(String Function(String, String) t, bool isIndo) {
     return StreamBuilder<List<Map<String, dynamic>>>(
       stream: _service.streamInactiveChannels(),
@@ -1321,161 +1354,6 @@ class _MytubeAccountUpgradeScreenState extends ConsumerState<MytubeAccountUpgrad
                         child: const Icon(Icons.copy_rounded, color: Colors.white54, size: 12),
                       ),
                       const Spacer(),
-                      Text(_formatDateShort(createdAt, t), style: const TextStyle(color: Colors.white38, fontSize: 10.5)),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  // Helper StreamBuilder Aktif Kreator
-  Widget _buildActiveCreatorsStream(String Function(String, String) t, bool isIndo) {
-    return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: _service.streamActiveCreators(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(color: Color(0xFF10B981))));
-        }
-
-        final creators = snapshot.data ?? [];
-
-        if (creators.isEmpty) {
-          return Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(color: const Color(0xFF1E1E24), borderRadius: BorderRadius.circular(10)),
-            child: Center(
-              child: Text(t('No active creators yet.', 'Belum ada creator aktif.'), style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
-            ),
-          );
-        }
-
-        return ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: creators.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (context, index) {
-            final c = creators[index];
-            final email = c['email'] as String? ?? '-';
-            final name = c['displayName'] as String? ?? 'Creator';
-            final uid = c['uid'] as String? ?? '-';
-            final channelId = c['channel_id'] as String? ?? '';
-            final prevTier = c['previous_tier'] as String? ?? 'free';
-            final createdAt = c['created_at'];
-
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E1E24),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      CircleAvatar(
-                        radius: 17,
-                        backgroundColor: const Color(0xFF10B981).withOpacity(0.18),
-                        child: const Icon(Icons.verified, color: Color(0xFF10B981), size: 18),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13.5)),
-                            const SizedBox(height: 2),
-                            Text(email, style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                          ],
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        icon: const Icon(Icons.more_vert_rounded, color: Colors.white70, size: 20),
-                        color: const Color(0xFF262630),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        onSelected: (val) {
-                          if (val == 'revoke') {
-                            _handleDowngradeToFree(uid, email, isIndo);
-                          } else if (val == 'transfer') {
-                            if (channelId.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(isIndo ? 'Kreator ini belum memiliki Channel ID.' : 'No Channel ID assigned.'), backgroundColor: Colors.redAccent),
-                              );
-                              return;
-                            }
-                            _handleTransferEmailDialog(channelId, email, isIndo);
-                          }
-                        },
-                        itemBuilder: (ctx) => [
-                          PopupMenuItem(
-                            value: 'revoke',
-                            child: Row(
-                              children: [
-                                const Icon(Icons.pause_circle_outline_rounded, color: Colors.orangeAccent, size: 18),
-                                const SizedBox(width: 10),
-                                Text(t('Revoke Access', 'Cabut Akses'), style: const TextStyle(color: Colors.orangeAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'transfer',
-                            child: Row(
-                              children: [
-                                const Icon(Icons.swap_horiz_rounded, color: Colors.cyanAccent, size: 18),
-                                const SizedBox(width: 10),
-                                Text(t('Change Staff Email', 'Ganti Email Petugas'), style: const TextStyle(color: Colors.cyanAccent, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Divider(color: Colors.white10, height: 1),
-                  const SizedBox(height: 8),
-
-                  Row(
-                    children: [
-                      const Icon(Icons.tag_rounded, color: Colors.amberAccent, size: 14),
-                      const SizedBox(width: 4),
-                      Flexible(
-                        child: Text(
-                          channelId.isNotEmpty ? channelId : 'No ID',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.amberAccent, fontSize: 11, fontWeight: FontWeight.bold, fontFamily: 'monospace'),
-                        ),
-                      ),
-                      if (channelId.isNotEmpty) ...[
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(text: channelId));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(isIndo ? 'Channel ID disalin!' : 'Channel ID copied!'), duration: const Duration(seconds: 1)),
-                            );
-                          },
-                          child: const Icon(Icons.copy_rounded, color: Colors.white54, size: 12),
-                        ),
-                      ],
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(color: Colors.white.withOpacity(0.06), borderRadius: BorderRadius.circular(4)),
-                        child: Text(
-                          '${prevTier.toUpperCase()} ➔ CREATOR',
-                          style: const TextStyle(color: Color(0xFF10B981), fontSize: 9.5, fontWeight: FontWeight.bold),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Text(_formatDateShort(createdAt, t), style: const TextStyle(color: Colors.white38, fontSize: 10.5)),
                     ],
                   ),

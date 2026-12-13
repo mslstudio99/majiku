@@ -73,7 +73,7 @@ class MarketplaceChatMessageItem {
 //No ke-3....................................................................//
 //CHAT ROOM MODEL (DOKUMEN INDUK RUANG OBROLAN BERJANGKAR UNIT PRODUK)       //
 class MarketplaceChatRoomModel {
-  final String id; // ID Dokumen (biasanya buyerId di bawah subkoleksi chats produk)
+  final String id;
   final String productId;
   final String productTitle;
   final double productPrice;
@@ -87,6 +87,7 @@ class MarketplaceChatRoomModel {
   final String buyerEmail;
   final String buyerAvatarUrl;
   final String lastMessage;
+  final String? inquiryStatus; // [BARU]: Status ketersediaan resmi ('AVAILABLE' / 'SOLD_OUT')
   final int unreadBySeller;
   final int unreadByBuyer;
   final DateTime updatedAt;
@@ -108,6 +109,7 @@ class MarketplaceChatRoomModel {
     required this.buyerEmail,
     required this.buyerAvatarUrl,
     required this.lastMessage,
+    this.inquiryStatus,
     this.unreadBySeller = 0,
     this.unreadByBuyer = 0,
     required this.updatedAt,
@@ -130,6 +132,7 @@ class MarketplaceChatRoomModel {
       'buyer_email': buyerEmail,
       'buyer_avatar_url': buyerAvatarUrl,
       'last_message': lastMessage,
+      if (inquiryStatus != null) 'inquiry_status': inquiryStatus,
       'unread_by_seller': unreadBySeller,
       'unread_by_buyer': unreadByBuyer,
       'updated_at': Timestamp.fromDate(updatedAt),
@@ -147,19 +150,27 @@ class MarketplaceChatRoomModel {
       return DateTime.now();
     }
 
+    // [KEBAL WEB & ANDROID/IOS]: Parsing aman array pesan kebal TypeError
     final rawMessages = data['messages'] as List<dynamic>? ?? [];
-    final parsedMessages = rawMessages
-        .map((m) => MarketplaceChatMessageItem.fromMap(m as Map<String, dynamic>))
-        .toList();
+    final List<MarketplaceChatMessageItem> parsedMessages = [];
+    for (final m in rawMessages) {
+      if (m is Map) {
+        try {
+          parsedMessages.add(
+            MarketplaceChatMessageItem.fromMap(Map<String, dynamic>.from(m)),
+          );
+        } catch (_) {}
+      }
+    }
 
     return MarketplaceChatRoomModel(
       id: doc.id,
       productId: data['product_id']?.toString() ?? '',
-      productTitle: data['product_title']?.toString() ?? 'Unit Kendaraan',
+      productTitle: data['product_title']?.toString() ?? 'Unit Produk',
       productPrice: (data['product_price'] as num?)?.toDouble() ?? 0.0,
       productImageUrl: data['product_image_url']?.toString() ?? '',
       sellerId: data['seller_id']?.toString() ?? '',
-      sellerName: data['seller_name']?.toString() ?? 'Showroom',
+      sellerName: data['seller_name']?.toString() ?? 'Toko',
       sellerCity: data['seller_city']?.toString() ?? '',
       sellerAvatarUrl: data['seller_avatar_url']?.toString() ?? '',
       buyerId: data['buyer_id']?.toString() ?? '',
@@ -167,6 +178,7 @@ class MarketplaceChatRoomModel {
       buyerEmail: data['buyer_email']?.toString() ?? '',
       buyerAvatarUrl: data['buyer_avatar_url']?.toString() ?? '',
       lastMessage: data['last_message']?.toString() ?? '',
+      inquiryStatus: data['inquiry_status']?.toString(),
       unreadBySeller: (data['unread_by_seller'] as num?)?.toInt() ?? 0,
       unreadByBuyer: (data['unread_by_buyer'] as num?)?.toInt() ?? 0,
       updatedAt: parseDate(data['updated_at']),
@@ -190,6 +202,7 @@ class MarketplaceChatRoomModel {
     String? buyerEmail,
     String? buyerAvatarUrl,
     String? lastMessage,
+    String? inquiryStatus,
     int? unreadBySeller,
     int? unreadByBuyer,
     DateTime? updatedAt,
@@ -211,6 +224,7 @@ class MarketplaceChatRoomModel {
       buyerEmail: buyerEmail ?? this.buyerEmail,
       buyerAvatarUrl: buyerAvatarUrl ?? this.buyerAvatarUrl,
       lastMessage: lastMessage ?? this.lastMessage,
+      inquiryStatus: inquiryStatus ?? this.inquiryStatus,
       unreadBySeller: unreadBySeller ?? this.unreadBySeller,
       unreadByBuyer: unreadByBuyer ?? this.unreadByBuyer,
       updatedAt: updatedAt ?? this.updatedAt,

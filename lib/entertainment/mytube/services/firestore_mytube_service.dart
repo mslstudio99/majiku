@@ -1820,47 +1820,69 @@ class FirestoreMytubeService {
     }
   }
 
-  // 7. [REALTIME STREAM]: Daftar Admin Pusat Aktif
+  // 7. [REALTIME STREAM]: Daftar Admin & Sub-Admin Pusat Aktif (Multi-Role Tolerant)
   Stream<List<Map<String, dynamic>>> streamActiveAdmins() {
-    return _firestore
-        .collection(colUsers)
-        .where('role', isEqualTo: 'admin')
-        .snapshots()
-        .map((snap) => snap.docs.map((doc) {
-              final d = doc.data();
-              return {
-                'uid': doc.id,
-                'email': d['email'] ?? '-',
-                'displayName': d['displayName'] ?? 'Admin Pusat',
-                'userTier': d['userTier'] ?? 'admin',
-                'role': d['role'] ?? 'admin',
-                'channel_id': d['channel_id'] ?? '',
-                'created_at': d['createdAt'] ?? d['updatedAt'],
-              };
-            }).toList());
+    return _firestore.collection(colUsers).snapshots().map((snap) {
+      final List<Map<String, dynamic>> admins = [];
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final email = (d['email'] ?? '').toString().toLowerCase().trim();
+        final role = (d['role'] ?? '').toString().toLowerCase().trim();
+        final userTier = (d['userTier'] ?? '').toString().toLowerCase().trim();
+        final isMytubeAdmin = d['is_mytube_admin'] == true;
+        final isSubAdmin = d['is_sub_admin'] == true || role.contains('sub-admin');
+
+        // [DETEKSI TOLERAN]: Superadmin utama, role admin/sub-admin, atau flag admin resmi
+        final bool isAdmin = email == 'mohsyahiral@gmail.com' ||
+            role.contains('admin') ||
+            userTier == 'admin' ||
+            isMytubeAdmin ||
+            isSubAdmin;
+
+        if (isAdmin) {
+          admins.add({
+            'uid': doc.id,
+            'email': d['email'] ?? email,
+            'displayName': d['displayName'] ?? (isSubAdmin ? 'Sub-Admin' : 'Admin Pusat'),
+            'userTier': d['userTier'] ?? (isSubAdmin ? 'sub-admin' : 'admin'),
+            'role': isSubAdmin ? 'sub-admin' : (role.isNotEmpty ? role : 'admin'),
+            'channel_id': d['channel_id'] ?? '',
+            'created_at': d['createdAt'] ?? d['updatedAt'],
+          });
+        }
+      }
+      return admins;
+    });
   }
 
-  // 8. [REALTIME STREAM]: Daftar Kreator Aktif Sedang Bertugas
-  // [KUNCI]: Filter murni menggunakan role == 'creator' (Bukan userTier!)
+  // 8. [REALTIME STREAM]: Daftar Kreator & Saluran Aktif (Persis Koleksi mytube)
+  // [STANDAR EMAS]: Bersumber langsung dari koleksi mytube di mana is_verified == true
   Stream<List<Map<String, dynamic>>> streamActiveCreators() {
     return _firestore
-        .collection(colUsers)
-        .where('role', isEqualTo: 'creator')
+        .collection(colMytube)
+        .where('is_verified', isEqualTo: true)
         .snapshots()
-        .map((snap) => snap.docs.map((doc) {
-              final d = doc.data();
-              return {
-                'uid': doc.id,
-                'email': d['email'] ?? '-',
-                'displayName': d['displayName'] ?? 'Creator',
-                'userTier': d['userTier'] ?? 'free',
-                'role': d['role'] ?? 'creator',
-                'previous_tier': d['previous_tier'] ?? 'free',
-                'channel_id': d['channel_id'] ?? '',
-                'created_at': d['createdAt'] ?? d['updatedAt'],
-                'updatedAt': d['updatedAt'],
-              };
-            }).toList());
+        .map((snap) {
+      final List<Map<String, dynamic>> creators = [];
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        // Saring saluran resmi admin agar tidak tercampur di tabel kreator biasa
+        if (d['is_admin_channel'] == true) continue;
+
+        creators.add({
+          'uid': d['creator_id'] ?? d['owner_uid'] ?? doc.id,
+          'email': d['email'] ?? d['uploader_email'] ?? '-',
+          'displayName': d['channel_name'] ?? d['displayName'] ?? 'Creator',
+          'userTier': 'creator',
+          'role': 'creator',
+          'previous_tier': d['previous_tier'] ?? 'free',
+          'channel_id': d['channel_id'] ?? doc.id,
+          'created_at': d['created_at'] ?? d['createdAt'] ?? d['updated_at'],
+          'updatedAt': d['updated_at'] ?? d['updatedAt'],
+        });
+      }
+      return creators;
+    });
   }
 
   // 9. [REALTIME STREAM]: Daftar Seluruh Saluran Non-Aktif / Terdata (Aset Perusahaan)
@@ -1873,14 +1895,14 @@ class FirestoreMytubeService {
               final d = doc.data();
               return {
                 'channel_id': d['channel_id'] ?? doc.id,
-                'email': d['email'] ?? '-',
+                'email': d['email'] ?? d['uploader_email'] ?? '-',
                 'channel_name': d['channel_name'] ?? 'Saluran Non-Aktif',
                 'handle': d['handle'] ?? '',
-                'creator_id': d['creator_id'] ?? '',
-                'is_verified': d['is_verified'] ?? false,
+                'creator_id': d['creator_id'] ?? doc.id,
+                'is_verified': false,
                 'status_note': d['status_note'] ?? 'Akses saluran ditangguhkan',
-                'created_at': d['created_at'] ?? d['updated_at'],
-                'updated_at': d['updated_at'],
+                'created_at': d['created_at'] ?? d['createdAt'] ?? d['updated_at'],
+                'updated_at': d['updated_at'] ?? d['updatedAt'],
               };
             }).toList());
   }

@@ -21,16 +21,31 @@ import '../models/app_config.dart';
 //............................................................................//
 
 //No ke-2....................................................................//
-//STATE BAHASA (SMART PERSISTENT APP LANGUAGE PROVIDER)                      //
+//STATE BAHASA (SMART PERSISTENT APP LANGUAGE PROVIDER - UNIVERSAL SEMUA USER)//
 /// [AppLanguageNotifier]
-/// Mengelola bahasa aplikasi dengan persistensi lokal (SharedPreferences),
-/// sinkronisasi profil pengguna (Firestore 'users/{uid}'), dan deteksi lokasi
-/// awal otomatis (Jika Indonesia -> 'id', Luar Indonesia -> 'en').
+/// Mengelola bahasa aplikasi secara universal untuk seluruh pengguna (bukan hanya seller):
+/// 1. Prioritas 1: Pilihan bahasa terakhir pengguna di SharedPreferences (Abadi).
+/// 2. Prioritas 2: Sinkronisasi otomatis saat login (AuthStateListener) membaca 'users/{uid}'.
+/// 3. Prioritas 3 (Pengguna Baru): Deteksi domisili perangkat fisik (Indonesia -> 'id', Asing -> 'en').
 class AppLanguageNotifier extends StateNotifier<Locale> {
   static const String _prefKey = 'app_language_code';
+  dynamic _authSubscription;
 
   AppLanguageNotifier() : super(_getInitialFallbackLocale()) {
     _loadAndSyncLocale();
+
+    // [LISTENER LOGIN UNIVERSAL]: Mendeteksi kapan pun ada user login (Seller maupun Bukan Seller)
+    _authSubscription = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null && user.uid.isNotEmpty) {
+        _syncOnUserLogin(user.uid);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
   }
 
   // [ANTI-REGRESI MUTLAK]:
@@ -56,7 +71,7 @@ class AppLanguageNotifier extends StateNotifier<Locale> {
     return const Locale('en');
   }
 
-  /// Memuat preferensi terakhir & deteksi negara dari Firestore / SharedPreferences
+  /// Memuat preferensi terakhir pengguna dari SharedPreferences / Firestore
   Future<void> _loadAndSyncLocale() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -71,63 +86,64 @@ class AppLanguageNotifier extends StateNotifier<Locale> {
         return;
       }
 
-      // 2. PRIORITAS KEDUA (Pertama Kali Buka / Pengguna Baru):
-      // Periksa apakah pengguna sedang login & cek data lokasi negara di Firestore
-      bool isIndonesia = false;
+      // 2. PRIORITAS KEDUA: Cek dokumen akun Firestore jika sesi user sudah aktif
       final user = FirebaseAuth.instance.currentUser;
-
       if (user != null) {
-        try {
-          final userDoc = await FirebaseFirestore.instance
-              .collection('users')
-              .doc(user.uid)
-              .get();
-
-          if (userDoc.exists) {
-            final data = userDoc.data() ?? {};
-            final savedPref = data['preferred_language']?.toString().toLowerCase();
-
-            if (savedPref == 'id' || savedPref == 'en') {
-              // [SOLUSI NULL SAFETY DART WEB]: Ekstraksi non-nullable String eksplisit
-              final String validLang = savedPref!;
-              final resolved = Locale(validLang);
-              super.state = resolved;
-              await prefs.setString(_prefKey, validLang);
-              return;
-            }
-
-            // Cek field 'country' yang dicatat di FirestoreService.ensureUserDocumentExists
-            final country = data['country']?.toString().toLowerCase() ?? '';
-            if (country.contains('indonesia') || country == 'id') {
-              isIndonesia = true;
-            }
-          }
-        } catch (_) {}
+        await _syncOnUserLogin(user.uid);
+        return;
       }
 
-      // 3. Fallback ke deteksi lokasi perangkat fisik / browser
-      if (!isIndonesia) {
-        final sysLocale = ui.PlatformDispatcher.instance.locale;
-        final lang = sysLocale.languageCode.toLowerCase();
-        final country = (sysLocale.countryCode ?? '').toUpperCase();
-        if (lang == 'id' || country == 'ID') {
-          isIndonesia = true;
-        }
-      }
+      // 3. PRIORITAS KETIGA (User Baru Belum Ada Riwayat): Deteksi perangkat fisik
+      final sysLocale = ui.PlatformDispatcher.instance.locale;
+      final lang = sysLocale.languageCode.toLowerCase();
+      final country = (sysLocale.countryCode ?? '').toUpperCase();
+      final bool isIndonesia = (lang == 'id' || country == 'ID');
 
-      // Terapkan bahasa awal otomatis: Indonesia -> 'id', Asing -> 'en'
       final Locale initialLocale = isIndonesia ? const Locale('id') : const Locale('en');
       super.state = initialLocale;
 
-      // Simpan permanen agar refresh berikutnya tidak perlu kalkulasi ulang
+      // Kunci ke memori HP agar refresh berikutnya tidak perlu kalkulasi ulang
       await prefs.setString(_prefKey, initialLocale.languageCode);
-
-      // Sinkronkan ke Firestore jika pengguna sudah login
-      if (user != null) {
-        _syncToFirestore(user.uid, initialLocale.languageCode);
-      }
     } catch (e) {
       debugPrint('[AppLanguageNotifier] Gagal inisialisasi bahasa: $e');
+    }
+  }
+
+  /// [SINKRONISASI LOGIN]: Membaca bahasa terakhir saat user login (Universal untuk SEMUA Akun)
+  Future<void> _syncOnUserLogin(String uid) async {
+    try {
+      final userDoc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+
+      if (userDoc.exists) {
+        final data = userDoc.data() ?? {};
+        final savedPref = data['preferred_language']?.toString().toLowerCase();
+
+        // Jika user pernah memilih bahasa di masa lalu, terapkan seketika
+        if (savedPref == 'id' || savedPref == 'en') {
+          // [SOLUSI NULL SAFETY DART WEB]: Ekstraksi non-nullable String eksplisit
+          final String validLang = savedPref!;
+          final resolved = Locale(validLang);
+          super.state = resolved;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_prefKey, validLang);
+          return;
+        }
+
+        // Jika belum ada preferensi, periksa negara profil akun
+        final country = data['country']?.toString().toLowerCase() ?? '';
+        final bool isId = country.contains('indonesia') || country == 'id';
+        final resolved = isId ? const Locale('id') : const Locale('en');
+
+        super.state = resolved;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_prefKey, resolved.languageCode);
+        _syncToFirestore(uid, resolved.languageCode);
+      }
+    } catch (e) {
+      debugPrint('[AppLanguageNotifier] Gagal sinkronisasi bahasa saat login: $e');
     }
   }
 

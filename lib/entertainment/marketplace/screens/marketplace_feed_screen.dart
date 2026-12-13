@@ -1,30 +1,43 @@
 //============================================================================//
 // DIREKTORI: lib/entertainment/marketplace/screens/                          //
 // FILE: MARKETPLACE_FEED_SCREEN.DART                                         //
-// LAYAR FEED PORTRAIT 9:16 (AUDIO-SLIDESHOW SYNC, DESKRIPSI & WHATSAPP)      //
+// LAYAR FEED PORTRAIT 9:16 (AUDIO-SLIDESHOW, SUBTITLE CC TOPBAR & CHAT)      //
 //============================================================================//
 
 //No ke-1....................................................................//
 //IMPORTS & DEPENDENCIES                                                     //
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
 import '../../../providers/config_provider.dart';
 import '../models/marketplace_model.dart';
 import '../services/firestore_marketplace_service.dart';
 import 'marketplace_home_screen.dart';
-import 'marketplace_seller_profile_screen.dart';
 import 'marketplace_chat_room_screen.dart';
+import 'seller_profile_foruser_screen.dart'; // [BARU]: Navigasi Etalase Publik Showroom Seller
 //............................................................................//
 
 //No ke-2....................................................................//
-//WIDGET DECLARATION & STATE SETUP (DILENGKAPI TICKER, MUTEX & KOLEKSI STATE)//
+//WIDGET DECLARATION & STATE SETUP (TICKER, MUTEX, KOLEKSI & SUBTITLE STATE)  //
+class MarketplaceSubtitleCue {
+  final Duration start;
+  final Duration end;
+  final String text;
+
+  const MarketplaceSubtitleCue({
+    required this.start,
+    required this.end,
+    required this.text,
+  });
+}
+
 class MarketplaceFeedScreen extends ConsumerStatefulWidget {
   final String? initialProductId;
 
@@ -70,13 +83,26 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
   final Set<String> _likedProductIds = {};
   final Set<String> _savedProductIds = {};
   final Set<String> _followingSellerIds = {};
-  final Map<String, int> _localViewsDelta = {}; // [BARU]: Penambah view instan di layar
+  final Map<String, int> _localViewsDelta = {};
+
+  // [MEMORI PREFERENSI SUBTITLE PENGGUNA]:
+  // Default awal: 'id' (Bahasa Asli Otomatis ON).
+  // Nilai bisa 'id', 'en', atau 'OFF' jika pengguna sengaja mematikan.
+  static String _lastUserSubtitlePreference = 'id';
+
+  String? _activeSubtitleLangCode;
+  bool _isSubtitleLoading = false;
+  List<MarketplaceSubtitleCue> _currentSubtitleCues = [];
+  static final Map<String, List<MarketplaceSubtitleCue>> _vttCuesCache = {};
 
   @override
   void initState() {
     super.initState();
     _currentUser = FirebaseAuth.instance.currentUser;
     _pageController = PageController();
+
+    // Pulihkan status subtitle dari preferensi terakhir pengguna (default awal: 'id')
+    _activeSubtitleLangCode = _lastUserSubtitlePreference == 'OFF' ? null : _lastUserSubtitlePreference;
 
     _zoomPanController = AnimationController(
       vsync: this,
@@ -110,8 +136,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
 //............................................................................//
 
 //No ke-3....................................................................//
-//LIFECYCLE, AUDIO INITIALIZER (ANTI-RACE CONDITION) & INTERACTION LOGIC     //
-  // Helper dwibahasa reaktif state internal
+//LIFECYCLE, AUDIO INITIALIZER, SUBTITLE ENGINE & INTERACTION LOGIC           //
   bool get _isIndo => ref.read(appLanguageProvider).languageCode == 'id';
   String _t(String en, String id) => _isIndo ? id : en;
 
@@ -141,22 +166,18 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     } catch (_) {}
   }
 
-  /// [HELPER PENCATAT VIEW PARIPURNA]: Langsung update angka di layar (0 ms) & kirim ke Firestore
   void _recordProductView(MarketplaceProductModel product) {
     if (product.id.isEmpty) return;
 
-    // 1. Pembaruan Instan di Layar Pengguna
     if (mounted) {
       setState(() {
         _localViewsDelta[product.id] = (_localViewsDelta[product.id] ?? 0) + 1;
       });
     }
 
-    // 2. Sinkronisasi Permanen ke Database Firestore di Latar Belakang
     _service.incrementProductViews(product.id, sellerId: product.sellerId);
   }
 
-  /// Menghitung total view terkini (Data Firestore + Penambahan Lokal Saat Ini)
   int _getEffectiveViews(MarketplaceProductModel product) {
     final delta = _localViewsDelta[product.id] ?? 0;
     return product.viewsCount + delta;
@@ -174,7 +195,6 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
         _isLoading = false;
       });
 
-      // 1. Lompat ke produk sasaran & CATAT VIEW saat pertama kali dibuka dari Beranda
       if (!_hasJumpedToInitial && widget.initialProductId != null && _products.isNotEmpty) {
         final targetIdx = _products.indexWhere((p) => p.id == widget.initialProductId);
         if (targetIdx != -1) {
@@ -188,19 +208,18 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
           });
 
           _initProductPlayback(targetIdx);
-          _recordProductView(_products[targetIdx]); // [PENCATAT VIEW DARI HOME]
+          _recordProductView(_products[targetIdx]);
           return;
         }
       }
 
-      // 2. Pemutaran awal jika dibuka langsung ke feed
       if (isFirstLoad &&
           _audioController == null &&
           _pendingController == null &&
           _products.isNotEmpty &&
           !_hasJumpedToInitial) {
         _initProductPlayback(_currentIndex);
-        _recordProductView(_products[_currentIndex]); // [PENCATAT VIEW AWAL]
+        _recordProductView(_products[_currentIndex]);
       }
     });
   }
@@ -239,9 +258,9 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
 
     _initProductPlayback(index);
 
-    // [PENCATAT VIEW SAAT SCROLL]:
     if (index < _products.length) {
       _recordProductView(_products[index]);
+      _syncSubtitleForCurrentProduct();
     }
   }
 
@@ -287,6 +306,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
         });
 
         _startSlideshowSync(product, controller.value.duration);
+        _syncSubtitleForCurrentProduct();
       } catch (e) {
         debugPrint('[MARKETPLACE AUDIO ERROR]: $e');
         if (_pendingController != null) {
@@ -342,7 +362,6 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     });
   }
 
-  // --- PEMICU PLAY / PAUSE & PENAMBAH VIEW SAAT REPLAY ---
   void _togglePlayPause() {
     if (_audioController == null) {
       if (_currentIndex < _products.length) {
@@ -359,14 +378,13 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
         _zoomPanController.stop();
         _isAudioPlaying = false;
       } else {
-        // [KUNCI VIEW REPLAY]: Jika diputar ulang dari posisi selesai, catat penambahan view baru!
         if (_isPlaybackFinished) {
           _audioController!.seekTo(Duration.zero);
           _isPlaybackFinished = false;
           _currentPhotoIndex = 0;
 
           if (_currentIndex < _products.length) {
-            _recordProductView(_products[_currentIndex]); // Tambah view saat Replay!
+            _recordProductView(_products[_currentIndex]);
           }
         }
 
@@ -384,6 +402,145 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
       _isMuted = !_isMuted;
       _audioController?.setVolume(_isMuted ? 0.0 : 1.0);
     });
+  }
+
+  // --- LOGIKA PARSER & SINKRONISASI SUBTITLE (CC) ---
+  Duration _parseVttTimestamp(String timeStr) {
+    final clean = timeStr.trim();
+    final parts = clean.split(':');
+    int hours = 0, minutes = 0, seconds = 0, ms = 0;
+
+    if (parts.length == 3) {
+      hours = int.tryParse(parts[0]) ?? 0;
+      minutes = int.tryParse(parts[1]) ?? 0;
+      final secParts = parts[2].split('.');
+      seconds = int.tryParse(secParts[0]) ?? 0;
+      ms = int.tryParse(secParts.length > 1 ? secParts[1] : '0') ?? 0;
+    } else if (parts.length == 2) {
+      minutes = int.tryParse(parts[0]) ?? 0;
+      final secParts = parts[1].split('.');
+      seconds = int.tryParse(secParts[0]) ?? 0;
+      ms = int.tryParse(secParts.length > 1 ? secParts[1] : '0') ?? 0;
+    }
+
+    return Duration(hours: hours, minutes: minutes, seconds: seconds, milliseconds: ms);
+  }
+
+  List<MarketplaceSubtitleCue> _parseVttContent(String vttText) {
+    final List<MarketplaceSubtitleCue> cues = [];
+    final lines = vttText.replaceAll('\r\n', '\n').split('\n');
+    final timePattern = RegExp(r'^(?:(\d{2}:)?\d{2}:\d{2}\.\d{3})\s*-->\s*(?:(\d{2}:)?\d{2}:\d{2}\.\d{3})');
+
+    String currentStart = '';
+    String currentEnd = '';
+    String currentText = '';
+
+    void flushCue() {
+      if (currentStart.isNotEmpty && currentEnd.isNotEmpty && currentText.trim().isNotEmpty) {
+        cues.add(MarketplaceSubtitleCue(
+          start: _parseVttTimestamp(currentStart),
+          end: _parseVttTimestamp(currentEnd),
+          text: currentText.trim(),
+        ));
+      }
+    }
+
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed == 'WEBVTT' || trimmed.isEmpty) continue;
+
+      if (timePattern.hasMatch(trimmed)) {
+        flushCue();
+        final parts = trimmed.split(RegExp(r'\s*-->\s*'));
+        currentStart = parts[0].trim();
+        currentEnd = parts.length > 1 ? parts[1].trim() : '';
+        currentText = '';
+      } else {
+        currentText += (currentText.isEmpty ? '' : ' ') + trimmed;
+      }
+    }
+    flushCue();
+
+    return cues;
+  }
+
+  Future<void> _syncSubtitleForCurrentProduct() async {
+    if (_activeSubtitleLangCode == null) {
+      if (mounted) setState(() => _currentSubtitleCues = []);
+      return;
+    }
+
+    if (_currentIndex >= _products.length) return;
+    final product = _products[_currentIndex];
+    final langCode = _activeSubtitleLangCode!;
+    final cacheKey = '${product.id}_$langCode';
+
+    // 1. Cek Memori Cache RAM
+    if (_vttCuesCache.containsKey(cacheKey)) {
+      if (mounted) setState(() => _currentSubtitleCues = _vttCuesCache[cacheKey]!);
+      return;
+    }
+
+    // 2. Cek Apakah URL Tersedia di Model Produk
+    String? subtitleUrl = product.subtitles?[langCode] ?? product.subtitles?['master'];
+
+    // 3. Jika Belum Ada, Jalankan Pembuatan On-Demand di Backend
+    if (subtitleUrl == null || subtitleUrl.isEmpty) {
+      subtitleUrl = await _requestOnDemandSubtitle(product, langCode);
+    }
+
+    if (subtitleUrl != null && subtitleUrl.isNotEmpty) {
+      try {
+        final res = await http.get(Uri.parse(subtitleUrl));
+        if (res.statusCode == 200 && res.body.trim().isNotEmpty) {
+          final parsedCues = _parseVttContent(res.body);
+          _vttCuesCache[cacheKey] = parsedCues;
+          if (mounted) setState(() => _currentSubtitleCues = parsedCues);
+          return;
+        }
+      } catch (err) {
+        debugPrint('[MARKETPLACE SUBTITLE FETCH ERROR]: $err');
+      }
+    }
+
+    if (mounted) setState(() => _currentSubtitleCues = []);
+  }
+
+  Future<String?> _requestOnDemandSubtitle(MarketplaceProductModel product, String targetLangCode) async {
+    if (_isSubtitleLoading) return null;
+    if (mounted) setState(() => _isSubtitleLoading = true);
+
+    try {
+      final callable = FirebaseFunctions.instanceFor(region: 'asia-southeast2')
+          .httpsCallable('generateMarketplaceSubtitleOnDemand');
+
+      final result = await callable.call({
+        'productId': product.id,
+        'sellerId': product.sellerId,
+      });
+
+      final data = result.data;
+      if (data != null && data['subtitles'] != null && data['subtitles'] is Map) {
+        final subs = Map<String, dynamic>.from(data['subtitles']);
+        return subs[targetLangCode]?.toString() ?? subs['master']?.toString();
+      }
+    } catch (e) {
+      debugPrint('[MARKETPLACE ON-DEMAND ERROR]: $e');
+    } finally {
+      if (mounted) setState(() => _isSubtitleLoading = false);
+    }
+    return null;
+  }
+
+  void _selectSubtitleLanguage(String? langCode) {
+    setState(() {
+      _activeSubtitleLangCode = langCode;
+      _lastUserSubtitlePreference = langCode ?? 'OFF'; // [CATAT PREFERENSI TERAKHIR PENGGUNA]
+      _currentSubtitleCues = [];
+    });
+    if (langCode != null) {
+      _syncSubtitleForCurrentProduct();
+    }
   }
 
   void _toggleLike(String productId) {
@@ -514,7 +671,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
 //............................................................................//
 
 //No ke-4....................................................................//
-//MAIN BUILD, PAGEVIEW VERTICAL & BOTTOM NAVIGATION BAR (PESAN SISTEM MAJIKU)//
+//MAIN BUILD, PAGEVIEW VERTICAL & BOTTOM NAVIGATION BAR                       //
   @override
   Widget build(BuildContext context) {
     final currentLocale = ref.watch(appLanguageProvider);
@@ -549,8 +706,8 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                         },
                       ),
 
-                      // 2. TOP BAR MINIMALIS
-                      _buildTopBar(t),
+                      // 2. TOP BAR MINIMALIS DENGAN TOMBOL CC
+                      _buildTopBar(t, isIndo),
 
                       // 3. BOTTOM NAVIGATION BAR (MP, DESKRIPSI, PESAN SISTEM, LIBRARY)
                       _buildBottomNavigationBar(t, isIndo),
@@ -560,7 +717,10 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     );
   }
 
-  Widget _buildTopBar(String Function(String, String) t) {
+  // --- TOP BAR (TOMBOL KEMBALI, TOMBOL SUBTITLE CC & TOMBOL MUTE) ---
+  Widget _buildTopBar(String Function(String, String) t, bool isIndo) {
+    final bool isCcActive = _activeSubtitleLangCode != null;
+
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -582,13 +742,30 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
               },
             ),
 
-            IconButton(
-              icon: Icon(
-                _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                color: Colors.white,
-                size: 22,
-              ),
-              onPressed: _toggleMute,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // [TOMBOL CC SUBTITLE TOPBAR]: Maksimal 2 Pilihan (Asli Narasi / English)
+                IconButton(
+                  icon: Icon(
+                    isCcActive ? Icons.closed_caption_rounded : Icons.closed_caption_off_rounded,
+                    color: isCcActive ? Colors.amberAccent : Colors.white70,
+                    size: 24,
+                  ),
+                  tooltip: t('Subtitle (CC)', 'Subtitle (CC)'),
+                  onPressed: () => _showSubtitleModalSheet(t, isIndo),
+                ),
+
+                // TOMBOL SUARA (MUTE / UNMUTE)
+                IconButton(
+                  icon: Icon(
+                    _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  onPressed: _toggleMute,
+                ),
+              ],
             ),
           ],
         ),
@@ -718,7 +895,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     );
   }
 
-  // --- ITEM FEED DENGAN PENGUNCI PORTRAIT 9:16 DAN TRANSISI PUDAR LEMBUT ---
+  // --- ITEM FEED DENGAN PENGUNCI PORTRAIT 9:16, SUBTITLE & STEMPEL SOLD OUT ---
   Widget _buildFeedItem(MarketplaceProductModel product, String Function(String, String) t) {
     final photoUrls = product.imageUrls;
     final int safePhotoIdx = _currentPhotoIndex < photoUrls.length ? _currentPhotoIndex : 0;
@@ -848,6 +1025,77 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                     ),
                   ),
 
+                // [STEMPEL VISUAL SOLD OUT FEED]: Sinematik & aman dari interupsi tap play/pause
+                if (product.isSoldOut)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Transform.rotate(
+                          angle: -0.25,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withOpacity(0.72),
+                              border: Border.all(color: Colors.redAccent, width: 3.5),
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.redAccent.withOpacity(0.55),
+                                  blurRadius: 22,
+                                  spreadRadius: 3,
+                                ),
+                              ],
+                            ),
+                            child: const Text(
+                              'SOLD OUT',
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 26,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 4.0,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // [OVERLAY SUBTITLE CC SINKRON AUDIO - PERSIS STANDAR MYTUBE]:
+                // Diposisikan aman di atas metadata & lebar dibatasi agar tidak bertabrakan dengan tombol aksi
+                if (_activeSubtitleLangCode != null && _audioController != null)
+                  Positioned(
+                    left: 16,
+                    right: 80, // [PENGAMAN KANAN]: Ruang aman terbebas dari tombol like/share
+                    bottom: bottomSafePadding + 135, // [PENGAMAN BAWAH]: Tepat di atas teks judul & harga
+                    child: _buildSubtitleOverlayBox(_audioController!),
+                  ),
+
+                if (_isSubtitleLoading)
+                  Positioned(
+                    top: MediaQuery.of(context).padding.top + 55,
+                    left: 20,
+                    right: 20,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withOpacity(0.75),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: Colors.amberAccent.withOpacity(0.8), width: 0.8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.amberAccent)),
+                            const SizedBox(width: 8),
+                            Text(t('Loading Subtitles...', 'Memuat Subtitle...'), style: const TextStyle(color: Colors.white, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 Positioned(
                   right: 12,
                   bottom: bottomSafePadding,
@@ -867,10 +1115,61 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
       ),
     );
   }
+
+  // --- KOTAK SUBTITLE OVERLAY (UKURAN 20.0, RESPONSIP & BEBAS POTONG) ---
+  Widget _buildSubtitleOverlayBox(VideoPlayerController controller) {
+    return ValueListenableBuilder<VideoPlayerValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        if (!value.isInitialized) return const SizedBox.shrink();
+        final currentPos = value.position;
+
+        String activeText = '';
+        for (final cue in _currentSubtitleCues) {
+          if (currentPos >= cue.start && currentPos <= cue.end) {
+            activeText = cue.text;
+            break;
+          }
+        }
+
+        if (activeText.isEmpty) return const SizedBox.shrink();
+
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.80),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.white24, width: 0.6),
+            ),
+            child: Text(
+              activeText,
+              textAlign: TextAlign.left,
+              softWrap: true, // [PENGAMAN]: Otomatis melipat kata ke bawah, teks tidak akan pernah terpotong ke samping
+              maxLines: 3,    // [BATASAN]: Maksimal 3 baris agar tetap proporsional dan tidak menutupi video
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20.0, // [DISAMAKAN PERSIS MYTUBE]: Ukuran font resmi 20.0
+                fontWeight: FontWeight.bold,
+                height: 1.25,
+                shadows: [
+                  Shadow(offset: Offset(1, 1), blurRadius: 3, color: Colors.black),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 //............................................................................//
 
 //No ke-5....................................................................//
-//RIGHT ACTIONS, IN-SYSTEM CHAT NAVIGATOR, SPESIFIKASI & MODAL LIBRARY       //
+//RIGHT ACTIONS, IN-SYSTEM CHAT NAVIGATOR, MODAL CC & MODAL LIBRARY          //
+  static final Map<String, String> _feedSellerProvinceCache = {};
+
   Widget _buildRightActionColumn(MarketplaceProductModel product, String Function(String, String) t) {
     final isLiked = _likedProductIds.contains(product.id);
     final isSaved = _savedProductIds.contains(product.id);
@@ -950,46 +1249,102 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
   }
 
   Widget _buildBottomMetadata(MarketplaceProductModel product, String Function(String, String) t) {
-    final carAttrs = product.carAttributes;
     final isFollowing = _followingSellerIds.contains(product.sellerId);
     final isSelf = _currentUser?.uid == product.sellerId;
+    final attrs = product.attributes;
 
-    // Lokalisasi transmisi (Matic -> Automatic)
-    final txLabel = carAttrs.transmisi.toLowerCase() == 'matic'
-        ? t('Automatic', 'Matic')
-        : carAttrs.transmisi;
+    // [RESOLVER MATA UANG MANDIRI & SATUAN HARGA FEED]:
+    final String currency = (attrs['currency']?.toString().trim().isNotEmpty == true)
+        ? attrs['currency'].toString().trim().toUpperCase()
+        : 'Rp';
+    final String satuan = (attrs['satuan']?.toString().trim().isNotEmpty == true)
+        ? attrs['satuan'].toString().trim()
+        : '';
+    final rawPriceStr = _formatRupiah(product.price).replaceAll('Rp ', '').trim();
+    final String displayPrice = satuan.isNotEmpty
+        ? '$currency $rawPriceStr / $satuan'
+        : '$currency $rawPriceStr';
+
+    String provinceText = product.sellerProvince.trim();
+    if (provinceText.isEmpty) {
+      provinceText = (attrs['province'] ??
+              attrs['seller_province'] ??
+              attrs['provinsi'] ??
+              attrs['sellerProvince'] ??
+              '')
+          .toString()
+          .trim();
+    }
+
+    if (provinceText.isEmpty && product.sellerId.isNotEmpty) {
+      if (_feedSellerProvinceCache.containsKey(product.sellerId)) {
+        provinceText = _feedSellerProvinceCache[product.sellerId]!;
+      } else {
+        _service.getSellerProvince(product.sellerId).then((prov) {
+          if (prov.isNotEmpty) {
+            _feedSellerProvinceCache[product.sellerId] = prov;
+            if (mounted) setState(() {});
+          }
+        });
+      }
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        // [KLIK PROFIL SELLER]: Mengantarkan User Langsung ke SellerProfileForuserScreen
         Row(
           children: [
-            CircleAvatar(
-              radius: 13,
-              backgroundColor: Colors.white12,
-              backgroundImage: product.sellerAvatarUrl.isNotEmpty
-                  ? NetworkImage(product.sellerAvatarUrl)
-                  : null,
-              child: product.sellerAvatarUrl.isEmpty
-                  ? const Icon(Icons.person, color: Colors.white70, size: 14)
-                  : null,
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                '@${product.sellerName}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13.5,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            InkWell(
+              onTap: () {
+                if (product.sellerId.isEmpty) return;
+                if (_audioController != null && _audioController!.value.isPlaying) {
+                  _audioController!.pause();
+                  _slideshowTimer?.cancel();
+                  _zoomPanController.stop();
+                  setState(() => _isAudioPlaying = false);
+                }
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) => SellerProfileForuserScreen(
+                      sellerKey: product.sellerId,
+                      initialStoreName: product.sellerName,
+                      initialAvatarUrl: product.sellerAvatarUrl,
+                    ),
+                  ),
+                );
+              },
+              borderRadius: BorderRadius.circular(16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircleAvatar(
+                    radius: 13,
+                    backgroundColor: Colors.white12,
+                    backgroundImage: product.sellerAvatarUrl.isNotEmpty
+                        ? NetworkImage(product.sellerAvatarUrl)
+                        : null,
+                    child: product.sellerAvatarUrl.isEmpty
+                        ? const Icon(Icons.person, color: Colors.white70, size: 14)
+                        : null,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '@${product.sellerName}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13.5,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.verified, color: Colors.blueAccent, size: 13),
+                ],
               ),
             ),
-            const SizedBox(width: 4),
-            const Icon(Icons.verified, color: Colors.blueAccent, size: 13),
 
             if (!isSelf && product.sellerId.isNotEmpty) ...[
               const SizedBox(width: 8),
@@ -1021,24 +1376,24 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
         const SizedBox(height: 6),
 
         Text(
-          _formatRupiah(product.price),
-          style: const TextStyle(
-            color: Colors.amberAccent,
+          displayPrice,
+          style: TextStyle(
+            color: product.isSoldOut ? Colors.white70 : Colors.amberAccent,
             fontWeight: FontWeight.w900,
             fontSize: 21,
             letterSpacing: 0.5,
-            shadows: [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
+            shadows: const [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
           ),
         ),
         const SizedBox(height: 3),
 
         Text(
           product.title.toUpperCase(),
-          style: const TextStyle(
-            color: Colors.white,
+          style: TextStyle(
+            color: product.isSoldOut ? Colors.white60 : Colors.white,
             fontWeight: FontWeight.bold,
             fontSize: 13.5,
-            shadows: [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
+            shadows: const [Shadow(color: Colors.black, blurRadius: 4, offset: Offset(1, 1))],
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1049,15 +1404,25 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
           spacing: 6,
           runSpacing: 4,
           children: [
-            _buildBadge('${t('Yr', 'Th')} ${carAttrs.tahun}', Colors.white12, Colors.white),
-            _buildBadge(txLabel, Colors.white12, Colors.cyanAccent),
-            _buildBadge(
-              carAttrs.pajakOn ? t('Tax ON', 'Pajak ON') : t('Tax OFF', 'Pajak OFF'),
-              carAttrs.pajakOn ? const Color(0xFF10B981) : Colors.redAccent,
-              Colors.white,
-            ),
-            _buildBadge('${t('Docs', 'Surat')} ${carAttrs.suratSurat}', Colors.white12, Colors.amberAccent),
-            _buildBadge('📍 ${product.sellerCity}', Colors.lightGreenAccent.withOpacity(0.18), Colors.lightGreenAccent),
+            // [BADGE PENANDA SOLD OUT]:
+            if (product.isSoldOut)
+              _buildBadge(
+                'SOLD OUT',
+                Colors.redAccent.withOpacity(0.25),
+                Colors.redAccent,
+              ),
+            if (provinceText.isNotEmpty)
+              _buildBadge(
+                provinceText,
+                Colors.amberAccent.withOpacity(0.18),
+                Colors.amberAccent,
+              ),
+            if (product.sellerCity.isNotEmpty)
+              _buildBadge(
+                '📍 ${product.sellerCity}',
+                Colors.lightGreenAccent.withOpacity(0.18),
+                Colors.lightGreenAccent,
+              ),
           ],
         ),
       ],
@@ -1082,7 +1447,125 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     );
   }
 
-  // --- [NAVIGATOR RESMI]: MEMBUKA RUANG CHAT 2 ARAH REALTIME ---
+  // --- MODAL PEMILIH SUBTITLE (CC) TOPBAR (DUAL DISPLAY: ASLI & ENGLISH) ---
+  void _showSubtitleModalSheet(String Function(String, String) t, bool isIndo) {
+    if (_currentIndex >= _products.length) return;
+    final currentProduct = _products[_currentIndex];
+
+    String nativeCode = 'id';
+    String nativeLabel = 'Bahasa Indonesia (Asli)';
+    bool isNativeOnlyEnglish = false;
+
+    final productLang = currentProduct.attributes['language']?.toString().toLowerCase() ?? '';
+    if (productLang == 'en' || productLang.contains('english')) {
+      isNativeOnlyEnglish = true;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 44,
+                  height: 4,
+                  decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              const SizedBox(height: 14),
+
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.closed_caption_rounded, color: Colors.amberAccent, size: 22),
+                      const SizedBox(width: 8),
+                      Text(
+                        t('Product Subtitles (CC)', 'Subtitle Produk (CC)'),
+                        style: const TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                  if (_activeSubtitleLangCode != null)
+                    TextButton(
+                      onPressed: () {
+                        _selectSubtitleLanguage(null);
+                        Navigator.of(ctx).pop();
+                      },
+                      child: Text(
+                        t('Turn Off', 'Matikan'),
+                        style: const TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                ],
+              ),
+              const Divider(color: Colors.white12, height: 18),
+
+              if (!isNativeOnlyEnglish)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    Icons.subtitles_rounded,
+                    color: _activeSubtitleLangCode == nativeCode ? Colors.amberAccent : Colors.white60,
+                  ),
+                  title: Text(
+                    nativeLabel,
+                    style: TextStyle(
+                      color: _activeSubtitleLangCode == nativeCode ? Colors.amberAccent : Colors.white,
+                      fontWeight: _activeSubtitleLangCode == nativeCode ? FontWeight.bold : FontWeight.normal,
+                      fontSize: 14,
+                    ),
+                  ),
+                  trailing: _activeSubtitleLangCode == nativeCode
+                      ? const Icon(Icons.check_circle_rounded, color: Colors.amberAccent, size: 20)
+                      : null,
+                  onTap: () {
+                    _selectSubtitleLanguage(nativeCode);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.translate_rounded,
+                  color: _activeSubtitleLangCode == 'en' ? Colors.amberAccent : Colors.white60,
+                ),
+                title: Text(
+                  'English (US)',
+                  style: TextStyle(
+                    color: _activeSubtitleLangCode == 'en' ? Colors.amberAccent : Colors.white,
+                    fontWeight: _activeSubtitleLangCode == 'en' ? FontWeight.bold : FontWeight.normal,
+                    fontSize: 14,
+                  ),
+                ),
+                trailing: _activeSubtitleLangCode == 'en'
+                    ? const Icon(Icons.check_circle_rounded, color: Colors.amberAccent, size: 20)
+                    : null,
+                onTap: () {
+                  _selectSubtitleLanguage('en');
+                  Navigator.of(ctx).pop();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   void _openInSystemSellerChat(MarketplaceProductModel product, String Function(String, String) t, bool isIndo) {
     final uid = _currentUser?.uid ?? '';
     if (uid.isEmpty) {
@@ -1105,7 +1588,6 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
       return;
     }
 
-    // Jeda suara & animasi feed saat masuk ke ruang chat
     if (_audioController != null && _audioController!.value.isPlaying) {
       _audioController!.pause();
       _slideshowTimer?.cancel();
@@ -1113,7 +1595,6 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
       setState(() => _isAudioPlaying = false);
     }
 
-    // Buka Layar Ruang Obrolan 2 Arah
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => MarketplaceChatRoomScreen(
@@ -1128,26 +1609,30 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
     );
   }
 
-  // --- MODAL LEMBAR DESKRIPSI (TOMBOL CTA PESAN SISTEM & SPESIFIKASI DWIBAHASA) ---
+  // --- [LEMBAR DESKRIPSI FLEKSIBEL & BERSIH (POLIMORFIK SESUAI FORM ASLI)] ---
   void _showDescriptionSheet(MarketplaceProductModel product, String Function(String, String) t, bool isIndo) {
-    final carAttrs = product.carAttributes;
+    final attrs = product.attributes;
 
-    // [BARU]: Ekstraksi Cerdas Huruf Awal Plat Nomor (Murni Huruf Kode, cth: B, DK, AD)
-    final rawPlate = (product.attributes['nomor_polisi'] ??
-            product.attributes['nomorPolisi'] ??
-            '')
-        .toString()
-        .trim();
+    // 1. Deteksi Cerdas Tipe Formulir Berdasarkan Kunci Atribut Asli
+    final bool isProperty = attrs.containsKey('jenis_properti') ||
+        product.category.toLowerCase().contains('properti') ||
+        product.category.toLowerCase().contains('property');
+    final bool isJasa = attrs.containsKey('jenis_jasa');
+    final bool isBarangUmum = attrs.containsKey('jenis_produk') ||
+        (attrs.containsKey('stok') && !attrs.containsKey('nomor_polisi') && !isProperty);
+    final bool isKendaraan = !isProperty && !isJasa && !isBarangUmum;
 
-    String plateDisplay = '';
-    if (rawPlate.isNotEmpty) {
-      final match = RegExp(r'^[a-zA-Z]{1,2}').firstMatch(rawPlate);
-      if (match != null) {
-        plateDisplay = match.group(0)!.toUpperCase();
-      } else if (rawPlate.length <= 2) {
-        plateDisplay = rawPlate.toUpperCase();
-      }
-    }
+    // 2. Resolver Mata Uang & Satuan Fleksibel
+    final String currency = (attrs['currency']?.toString().trim().isNotEmpty == true)
+        ? attrs['currency'].toString().trim().toUpperCase()
+        : 'Rp';
+    final String satuan = (attrs['satuan']?.toString().trim().isNotEmpty == true)
+        ? attrs['satuan'].toString().trim()
+        : '';
+    final rawPriceStr = _formatRupiah(product.price).replaceAll('Rp ', '').trim();
+    final String displayPrice = satuan.isNotEmpty
+        ? '$currency $rawPriceStr / $satuan'
+        : '$currency $rawPriceStr';
 
     showModalBottomSheet(
       context: context,
@@ -1177,10 +1662,24 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                 children: [
                   Row(
                     children: [
-                      const Icon(Icons.description_rounded, color: Colors.amberAccent, size: 22),
+                      Icon(
+                        isProperty
+                            ? Icons.home_work_rounded
+                            : (isJasa
+                                ? Icons.handyman_rounded
+                                : (isBarangUmum ? Icons.inventory_2_rounded : Icons.directions_car_rounded)),
+                        color: Colors.amberAccent,
+                        size: 22,
+                      ),
                       const SizedBox(width: 8),
                       Text(
-                        t('Product Description', 'Deskripsi & Spesifikasi Unit'),
+                        isProperty
+                            ? t('Property Details', 'Deskripsi & Rincian Properti')
+                            : (isJasa
+                                ? t('Service Details', 'Deskripsi & Layanan Jasa')
+                                : (isBarangUmum
+                                    ? t('Product Details', 'Deskripsi & Rincian Produk')
+                                    : t('Vehicle Details', 'Deskripsi & Spesifikasi Unit'))),
                         style: const TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -1205,11 +1704,12 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        _formatRupiah(product.price),
+                        displayPrice,
                         style: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold, fontSize: 20),
                       ),
                       const SizedBox(height: 16),
 
+                      // WADAH KOTAK SPESIFIKASI TUNGGAL (BERSIH & SESUAI FORMULIR ASLI)
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
@@ -1220,49 +1720,133 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              t('Vehicle Specifications:', 'Spesifikasi Kendaraan:'),
-                              style: const TextStyle(
-                                color: Colors.amberAccent,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13.5,
+                            // -------------------------------------------------------------
+                            // KASUS 1: FORM PROPERTI (RUMAH, TANAH, RUKO, DLL)
+                            // -------------------------------------------------------------
+                            if (isProperty) ...[
+                              Text(
+                                t('Property Specifications:', 'Spesifikasi Properti:'),
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 10),
-                            _buildSpecRow(t('Manufacturer', 'Pabrikan'), carAttrs.pabrikan),
-                            _buildSpecRow(t('Brand / Model', 'Merk / Model'), carAttrs.merkMobil),
-                            _buildSpecRow(t('Production Year', 'Tahun Pembuatan'), carAttrs.tahun),
-                            _buildSpecRow(t('Vehicle Color', 'Warna Kendaraan'), carAttrs.warna),
-                            _buildSpecRow(
-                              t('Transmission', 'Transmisi'),
-                              carAttrs.transmisi.toLowerCase() == 'matic'
-                                  ? t('Automatic (Matic)', 'Otomatis (Matic)')
-                                  : carAttrs.transmisi,
-                            ),
-                            _buildSpecRow(t('Documents', 'Surat-Surat'), carAttrs.suratSurat),
-                            _buildSpecRow(
-                              t('Tax Status', 'Kondisi Pajak'),
-                              carAttrs.pajakOn
-                                  ? t('Active / Paid (ON)', 'Pajak Hidup / Aktif (ON)')
-                                  : t('Expired / Off (OFF)', 'Pajak Mati / Non-aktif (OFF)'),
-                            ),
-                            // [BARU]: Plat Nomor (Murni Kode Huruf Saja, cth: B, DK, AD)
-                            if (plateDisplay.isNotEmpty)
-                              _buildSpecRow(t('License Plate', 'Plat Nomor'), plateDisplay),
-                            _buildSpecRow(t('Showroom Location', 'Lokasi Showroom'), '${product.sellerCity} (${product.sellerName})'),
-                            if (carAttrs.keteranganLainnya.isNotEmpty)
-                              _buildSpecRow(t('Additional Notes', 'Catatan Tambahan'), carAttrs.keteranganLainnya),
+                              const SizedBox(height: 10),
+                              _buildSpecRow(t('Property Type', 'Jenis Properti'), attrs['jenis_properti']?.toString() ?? ''),
+                              _buildSpecRow(t('Land Area', 'Luas Tanah'), '${attrs['luas_tanah'] ?? '-'} m²'),
+                              _buildSpecRow(t('Building Area', 'Luas Bangunan'), '${attrs['luas_bangunan'] ?? '-'} m²'),
+                              _buildSpecRow(t('Road Access', 'Akses Jalan'), attrs['akses_jalan']?.toString() ?? ''),
+                              _buildSpecRow(t('Legality / Certificates', 'Legalitas Dokumen'), attrs['legalitas']?.toString() ?? ''),
+                              if ((attrs['alamat'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Detailed Address', 'Alamat Lengkap'), attrs['alamat'].toString()),
+                              _buildSpecRow(t('Village', 'Desa / Kelurahan'), attrs['desa']?.toString() ?? ''),
+                              _buildSpecRow(t('District', 'Kecamatan'), attrs['kecamatan']?.toString() ?? ''),
+                              _buildSpecRow(t('City / Regency', 'Kota / Kabupaten'), attrs['kota']?.toString() ?? product.sellerCity),
+                              _buildSpecRow(t('Province', 'Provinsi'), attrs['provinsi']?.toString() ?? product.sellerProvince),
+                              _buildSpecRow(t('Agent / Showroom', 'Showroom / Agen'), '${product.sellerName} (${product.sellerCity})'),
+                              if ((attrs['keterangan_lainnya'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Additional Notes', 'Catatan Tambahan'), attrs['keterangan_lainnya'].toString()),
+                            ]
+                            // -------------------------------------------------------------
+                            // KASUS 2: FORM PENAWARAN JASA (SERVICES)
+                            // -------------------------------------------------------------
+                            else if (isJasa) ...[
+                              Text(
+                                t('Service Offering Details:', 'Rincian Penawaran Jasa:'),
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              _buildSpecRow(t('Service Type', 'Jenis Layanan'), attrs['jenis_jasa']?.toString() ?? ''),
+                              _buildSpecRow(t('Rate Basis', 'Satuan Tarif'), 'Per ${attrs['satuan'] ?? 'Paket'}'),
+                              _buildSpecRow(t('Service Provider', 'Penyedia Jasa'), '${product.sellerName} (${product.sellerCity})'),
+                              if ((attrs['keterangan_lainnya'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Highlights / Notes', 'Catatan / Keunggulan'), attrs['keterangan_lainnya'].toString()),
+                            ]
+                            // -------------------------------------------------------------
+                            // KASUS 3: FORM PRODUK BARANG UMUM (GENERAL GOODS)
+                            // -------------------------------------------------------------
+                            else if (isBarangUmum) ...[
+                              Text(
+                                t('Product Specifications:', 'Spesifikasi Produk:'),
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              _buildSpecRow(t('Product Type', 'Jenis Produk'), attrs['jenis_produk']?.toString() ?? ''),
+                              _buildSpecRow(t('Brand', 'Merk Produk'), attrs['merk']?.toString() ?? ''),
+                              _buildSpecRow(t('Manufacturer', 'Pabrikan / Produsen'), attrs['pabrikan']?.toString() ?? ''),
+                              if (attrs['stok'] != null)
+                                _buildSpecRow(t('Available Stock', 'Jumlah Stok'), '${attrs['stok']} ${attrs['satuan'] ?? 'Unit'}'),
+                              _buildSpecRow(t('Store Location', 'Lokasi Toko'), '${product.sellerName} (${product.sellerCity})'),
+                              if ((attrs['keterangan_lainnya'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Additional Notes', 'Catatan Tambahan'), attrs['keterangan_lainnya'].toString()),
+                            ]
+                            // -------------------------------------------------------------
+                            // KASUS 4: FORM KENDARAAN (MOBIL, MOTOR, DLL)
+                            // -------------------------------------------------------------
+                            else ...[
+                              Text(
+                                t('Vehicle Specifications:', 'Spesifikasi Kendaraan:'),
+                                style: const TextStyle(
+                                  color: Colors.amberAccent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              if ((attrs['jenis_kendaraan'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Vehicle Type', 'Jenis Kendaraan'), attrs['jenis_kendaraan'].toString()),
+                              _buildSpecRow(t('Manufacturer', 'Pabrikan'), product.carAttributes.pabrikan),
+                              _buildSpecRow(t('Brand / Model', 'Merk / Model'), product.carAttributes.merkMobil),
+                              _buildSpecRow(t('Production Year', 'Tahun Pembuatan'), product.carAttributes.tahun),
+                              if ((attrs['kapasitas_mesin'] ?? '').toString().isNotEmpty)
+                                _buildSpecRow(t('Engine Capacity', 'Kapasitas Mesin'), '${attrs['kapasitas_mesin']} CC'),
+                              _buildSpecRow(t('Vehicle Color', 'Warna Kendaraan'), product.carAttributes.warna),
+                              _buildSpecRow(
+                                t('Transmission', 'Transmisi'),
+                                product.carAttributes.transmisi.toLowerCase() == 'matic'
+                                    ? t('Automatic (Matic)', 'Otomatis (Matic)')
+                                    : product.carAttributes.transmisi,
+                              ),
+                              _buildSpecRow(
+                                t('Documents', 'Surat-Surat'),
+                                product.carAttributes.suratSurat.toLowerCase() == 'lengkap'
+                                    ? t('Complete', 'Lengkap')
+                                    : product.carAttributes.suratSurat,
+                              ),
+                              _buildSpecRow(
+                                t('Tax Status', 'Kondisi Pajak'),
+                                product.carAttributes.pajakOn
+                                    ? t('Active / Paid (ON)', 'Pajak Hidup / Aktif (ON)')
+                                    : t('Expired / Off (OFF)', 'Pajak Mati / Non-aktif (OFF)'),
+                              ),
+                              _buildSpecRow(
+                                t('Available Stock', 'Jumlah Stok Unit'),
+                                '${attrs['stok'] ?? 1} Unit',
+                              ),
+                              if (product.carAttributes.nomorPolisi.isNotEmpty)
+                                _buildSpecRow(t('License Plate', 'Plat Nomor'), product.carAttributes.nomorPolisi),
+                              _buildSpecRow(t('Showroom Location', 'Lokasi Showroom'), '${product.sellerCity} (${product.sellerName})'),
+                              if (product.carAttributes.keteranganLainnya.isNotEmpty)
+                                _buildSpecRow(t('Additional Notes', 'Catatan Tambahan'), product.carAttributes.keteranganLainnya),
+                            ],
                           ],
                         ),
                       ),
-
                       const SizedBox(height: 24),
                     ],
                   ),
                 ),
               ),
 
-              // [TOMBOL CTA]: KIRIM PESAN KE PENJUAL (LANGSUNG KE RUANG CHAT)
               SizedBox(
                 width: double.infinity,
                 height: 48,
@@ -1423,7 +2007,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                             itemBuilder: (context, idx) {
                               final data = docs[idx].data() as Map<String, dynamic>;
                               final productId = data['product_id'] ?? docs[idx].id;
-                              final title = data['title'] ?? t('Vehicle Unit', 'Unit Kendaraan');
+                              final title = data['title'] ?? t('Product Unit', 'Unit Produk');
                               final price = (data['price'] as num?)?.toDouble() ?? 0.0;
                               final imageUrl = data['image_url'] ?? '';
                               final sellerCity = data['seller_city'] ?? '';
@@ -1457,14 +2041,14 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                                                   width: 52,
                                                   height: 52,
                                                   color: Colors.white12,
-                                                  child: const Icon(Icons.directions_car, color: Colors.white38),
+                                                  child: const Icon(Icons.inventory_2, color: Colors.white38),
                                                 ),
                                               )
                                             : Container(
                                                 width: 52,
                                                 height: 52,
                                                 color: Colors.white12,
-                                                child: const Icon(Icons.directions_car, color: Colors.white38),
+                                                child: const Icon(Icons.inventory_2, color: Colors.white38),
                                               ),
                                       ),
                                       const SizedBox(width: 12),
@@ -1515,6 +2099,7 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                         },
                       ),
 
+                      // TAB 2: DAFTAR TOKO SHOWROOM YANG DIIKUTI (KLIK MENUJU SELLER PROFILE FOR USER)
                       StreamBuilder<QuerySnapshot>(
                         stream: FirebaseFirestore.instance
                             .collection('users')
@@ -1551,62 +2136,83 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
                             itemBuilder: (context, idx) {
                               final data = docs[idx].data() as Map<String, dynamic>;
                               final sellerId = data['seller_id'] ?? docs[idx].id;
-                              final storeName = data['store_name'] ?? t('Showroom', 'Showroom');
+                              final storeName = data['store_name'] ?? t('Store', 'Toko');
                               final avatarUrl = data['avatar_url'] ?? '';
                               final sellerCity = data['seller_city'] ?? '';
 
-                              return Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1E1E24),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  children: [
-                                    CircleAvatar(
-                                      radius: 20,
-                                      backgroundColor: Colors.white12,
-                                      backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
-                                      child: avatarUrl.isEmpty ? const Icon(Icons.store, color: Colors.white54) : null,
+                              return InkWell(
+                                onTap: () {
+                                  Navigator.of(ctx).pop();
+                                  if (_audioController != null && _audioController!.value.isPlaying) {
+                                    _audioController!.pause();
+                                    _slideshowTimer?.cancel();
+                                    _zoomPanController.stop();
+                                    setState(() => _isAudioPlaying = false);
+                                  }
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (context) => SellerProfileForuserScreen(
+                                        sellerKey: sellerId,
+                                        initialStoreName: storeName,
+                                        initialAvatarUrl: avatarUrl,
+                                      ),
                                     ),
-                                    const SizedBox(width: 14),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '@$storeName',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13.5,
-                                            ),
-                                          ),
-                                          if (sellerCity.isNotEmpty)
+                                  );
+                                },
+                                borderRadius: BorderRadius.circular(10),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF1E1E24),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 20,
+                                        backgroundColor: Colors.white12,
+                                        backgroundImage: avatarUrl.isNotEmpty ? NetworkImage(avatarUrl) : null,
+                                        child: avatarUrl.isEmpty ? const Icon(Icons.store, color: Colors.white54) : null,
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
                                             Text(
-                                              '📍 $sellerCity',
-                                              style: const TextStyle(color: Colors.white38, fontSize: 11),
+                                              '@$storeName',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 13.5,
+                                              ),
                                             ),
-                                        ],
+                                            if (sellerCity.isNotEmpty)
+                                              Text(
+                                                '📍 $sellerCity',
+                                                style: const TextStyle(color: Colors.white38, fontSize: 11),
+                                              ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: Colors.white60,
-                                        backgroundColor: Colors.white10,
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: Colors.white60,
+                                          backgroundColor: Colors.white10,
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                        ),
+                                        onPressed: () async {
+                                          await docs[idx].reference.delete();
+                                          setState(() => _followingSellerIds.remove(sellerId));
+                                        },
+                                        child: Text(
+                                          t('Unfollow', 'Berhenti'),
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
                                       ),
-                                      onPressed: () async {
-                                        await docs[idx].reference.delete();
-                                        setState(() => _followingSellerIds.remove(sellerId));
-                                      },
-                                      child: Text(
-                                        t('Unfollow', 'Berhenti'),
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               );
                             },
@@ -1627,8 +2233,8 @@ class _MarketplaceFeedScreenState extends ConsumerState<MarketplaceFeedScreen>
   Future<void> _shareProduct(MarketplaceProductModel product) async {
     _service.incrementProductShares(product.id, sellerId: product.sellerId);
     final text = _isIndo
-        ? '🚗 Dijual: ${product.title}\nHarga: ${_formatRupiah(product.price)}\nLokasi: ${product.sellerCity}\n\nLihat selengkapnya di Marketplace Majiku!'
-        : '🚗 For Sale: ${product.title}\nPrice: ${_formatRupiah(product.price)}\nLocation: ${product.sellerCity}\n\nCheck it out on Majiku Marketplace!';
+        ? '📦 Penawaran: ${product.title}\nHarga: ${_formatRupiah(product.price)}\nLokasi: ${product.sellerCity}\n\nLihat selengkapnya di Marketplace Majiku!'
+        : '📦 Offering: ${product.title}\nPrice: ${_formatRupiah(product.price)}\nLocation: ${product.sellerCity}\n\nCheck it out on Majiku Marketplace!';
     await Clipboard.setData(ClipboardData(text: text));
 
     if (mounted) {

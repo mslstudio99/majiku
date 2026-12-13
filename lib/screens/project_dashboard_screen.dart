@@ -101,6 +101,9 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     Future.delayed(const Duration(milliseconds: 1200), () {
       if (mounted) setState(() => _isStabilized = true);
     });
+
+    // [PRELOAD IKLAN INTERSTITIAL MYTUBE]: Mengisi memori sedini mungkin agar siap saat tombol diklik
+    MytubeAdService.instance.preloadAd();
   }
 
   // --- [PRE-CACHE ASSET IMAGES: HILANGKAN KEDIPAN & JITTER LAYAR] ---
@@ -115,7 +118,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 
   void _precacheDashboardImages() {
     const assetNames = [
-      // 'assets/tombol-dashboard/marketplace.png', // [SEMENTARA DI-OFF-KAN UNTUK DEPLOY]
+      'assets/tombol-dashboard/marketplace.png', // [AKTIF KEMBALI]: Precache Tombol Marketplace
       'assets/tombol-dashboard/mytube.png',
       'assets/tombol-dashboard/narrative.png',
       'assets/tombol-dashboard/vstorimotion.png',
@@ -626,7 +629,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
 //No ke-4....................................................................//
 //WIDGET BUILDER UNTUK GRID MENU (RESPONSIF: WEB 5 KOLOM, ANDROID 3 KOLOM)   //
 
-  // --- 0. Grid Entertainment & Market (Baris Paling Atas) ---
+  // --- 0. Grid Entertainment & Market (Baris Paling Atas - Skala 0.75 x 0.85) ---
   Widget _buildEntertainmentButtonsGrid() {
     final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
     final int crossAxisCount = isWebWide ? 5 : 3;
@@ -634,16 +637,21 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     final double mainSpacing = isWebWide ? 16.0 : 32.0;
     final double aspectRatio = isWebWide ? 1.0 : 0.90;
 
+    // [SAKELAR FITUR MARKETPLACE]: Diaktifkan kembali (true) sehingga tampil di Dashboard
+    const bool _isMarketplaceEnabled = true;
+
     final List<Map<String, dynamic>> entertainmentItems = [
-      // [DISEMBUNYIKAN SEMENTARA UNTUK DEPLOY - BISA DIAKTIFKAN KEMBALI KAPAN SAJA DENGAN HAPUS TANDA //]:
-      // {'img': 'marketplace.png', 'title': 'MARKETPLACE', 'action': () => _navigateTo(const MarketplaceHomeScreen())},
+      // [PINTU MASUK MARKETPLACE]: Aktif kembali di sebelah kiri SHORT VIDEO
+      if (_isMarketplaceEnabled)
+        {'img': 'marketplace.png', 'title': 'MARKETPLACE', 'action': () => _navigateTo(const MarketplaceHomeScreen())},
       
-      // [PINTU MASUK MYTUBE]: Iklan pembuka diawal -> navigasi ke Beranda Mytube
+      // [PINTU MASUK MYTUBE]: Iklan pembuka cerdas (Smart Await & Cooldown 7 Menit) -> Navigasi ke Beranda
       {
         'img': 'mytube.png',
         'title': 'SHORT VIDEO',
         'action': () {
           MytubeAdService.instance.showInitialOpeningAd(
+            context: context,
             onProceed: () => _navigateTo(const MytubeHomeScreen()),
           );
         },
@@ -678,7 +686,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     );
   }
 
-  // --- 1. Grid Image Utama (Baris Kedua - Buat Proyek) ---
+  // --- 1. Grid Image Utama (Baris Kedua - Buat Proyek - Skala 0.75 x 0.85) ---
   Widget _buildImageButtonsGrid() {
     final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
     final int crossAxisCount = isWebWide ? 5 : 3;
@@ -722,7 +730,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     );
   }
 
-  // --- 2. Grid Histori (Baris Ketiga - Riwayat Proyek) ---
+  // --- 2. Grid Histori (Baris Ketiga - Riwayat Proyek - Skala 0.50 x 0.50) ---
   Widget _buildHistoryButtonsGrid() {
     final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
     final int crossAxisCount = isWebWide ? 5 : 3;
@@ -766,7 +774,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
     );
   }
 
-  // --- 3. Grid Daily Free (Baris Paling Bawah) ---
+  // --- 3. Grid Daily Free (Baris Paling Bawah - Skala 0.75 x 0.85 Setara Menu Utama) ---
   Widget _buildDailyFreeButtonsGrid() {
     final bool isWebWide = kIsWeb && MediaQuery.of(context).size.width >= 768;
     final int crossAxisCount = isWebWide ? 5 : 3;
@@ -793,6 +801,7 @@ class _ProjectDashboardScreenState extends ConsumerState<ProjectDashboardScreen>
         final item = freeItems[index];
         final bool isActive = item['action'] != null; 
         
+        // [SETARA & IDENTIK]: widthLogo dan heightLogo sama persis 0.75 & 0.85
         return _buildImageButton(
           imagePath: 'assets/tombol-dashboard/${item['img']}',
           title: item['title'] as String,

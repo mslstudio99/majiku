@@ -389,20 +389,24 @@ class T2SpeechCostConfig {
 class NaramotionCostConfig {
   final int motionStandardPerScene;
   final int motionGoodPerScene;
+  final int motionLowPerScene; // [BARU] Biaya Tier Low (100 TM)
 
   NaramotionCostConfig({
     required this.motionStandardPerScene,
     required this.motionGoodPerScene,
+    required this.motionLowPerScene,
   });
 
   // Getter alias untuk fleksibilitas pemanggilan
   int get standard => motionStandardPerScene;
   int get good => motionGoodPerScene;
+  int get low => motionLowPerScene; // [BARU] Getter alias low
 
   factory NaramotionCostConfig.fallback() {
     return NaramotionCostConfig(
       motionStandardPerScene: 120, // Default Standard
       motionGoodPerScene: 180,     // Default Good
+      motionLowPerScene: 100,      // [BARU] Default Low
     );
   }
 
@@ -410,12 +414,14 @@ class NaramotionCostConfig {
     Map<String, dynamic>? map, {
     int? fallbackStandard,
     int? fallbackGood,
+    int? fallbackLow,
   }) {
     final defaults = NaramotionCostConfig.fallback();
     if (map == null) {
       return NaramotionCostConfig(
         motionStandardPerScene: fallbackStandard ?? defaults.motionStandardPerScene,
         motionGoodPerScene: fallbackGood ?? defaults.motionGoodPerScene,
+        motionLowPerScene: fallbackLow ?? defaults.motionLowPerScene,
       );
     }
 
@@ -426,6 +432,9 @@ class NaramotionCostConfig {
       motionGoodPerScene: (map['motion_good_per_scene'] ?? map['good']) as int? ??
           fallbackGood ??
           defaults.motionGoodPerScene,
+      motionLowPerScene: (map['motion_low_per_scene'] ?? map['low']) as int? ??
+          fallbackLow ??
+          defaults.motionLowPerScene,
     );
   }
 
@@ -433,10 +442,11 @@ class NaramotionCostConfig {
     return {
       'motion_standard_per_scene': motionStandardPerScene,
       'motion_good_per_scene': motionGoodPerScene,
+      'motion_low_per_scene': motionLowPerScene,
     };
   }
 }
-//......................................................//
+//Akhir Blok 6E...................................................//
 
 // No ke-7 - APP CONFIG MODEL..........................//
 // Model data level atas untuk dokumen config...........//
@@ -496,7 +506,7 @@ class AppConfig {
 // Mengatur biaya token untuk setiap aksi di aplikasi.............//
 class Costs {
   final int freeTokens;
-  final NaramotionCostConfig naramotionCosts; // [BARU] Map dinamis Nara Motion
+  final NaramotionCostConfig naramotionCosts; 
   final int footagePerScene; 
   
   final int ideKontenPerClick;
@@ -521,7 +531,7 @@ class Costs {
 
   Costs({
     required this.freeTokens, 
-    required this.naramotionCosts, // [BARU]
+    required this.naramotionCosts, 
     required this.footagePerScene, 
     required this.ideKontenPerClick,
     required this.kontenUmumPerClick,
@@ -546,14 +556,16 @@ class Costs {
   // [GETTER ALIAS ANTI-REGRESI]: Menjamin 100% kode pemanggil eksisting tetap berjalan tanpa error
   int get motionPerScene => naramotionCosts.motionStandardPerScene;
   int get motionGoodPerScene => naramotionCosts.motionGoodPerScene;
+  int get motionLowPerScene => naramotionCosts.motionLowPerScene; // [BARU]
   int get motion_per_scene => naramotionCosts.motionStandardPerScene;
   int get motion_good_per_scene => naramotionCosts.motionGoodPerScene;
+  int get motion_low_per_scene => naramotionCosts.motionLowPerScene; // [BARU]
   int get footage_per_scene => footagePerScene; 
 
   factory Costs.fallback() {
     return Costs(
       freeTokens: 200, 
-      naramotionCosts: NaramotionCostConfig.fallback(), // [BARU] Default: Standard 120, Good 180
+      naramotionCosts: NaramotionCostConfig.fallback(), 
       footagePerScene: 100, 
       ideKontenPerClick: 10,
       kontenUmumPerClick: 20,
@@ -583,6 +595,7 @@ class Costs {
     // [FALLBACK AMAN]: Membaca field lama jika map 'naramotion_costs' belum tersedia di DB
     final fallbackStandard = (map['motion_per_scene'] ?? map['motionPerScene']) as int?;
     final fallbackGood = (map['motion_good_per_scene'] ?? map['motionGoodPerScene']) as int?;
+    final fallbackLow = (map['motion_low_per_scene'] ?? map['motionLowPerScene']) as int?;
     
     return Costs(
       freeTokens: map['free_tokens'] as int? ?? defaults.freeTokens,
@@ -590,6 +603,7 @@ class Costs {
         map['naramotion_costs'] as Map<String, dynamic>?,
         fallbackStandard: fallbackStandard,
         fallbackGood: fallbackGood,
+        fallbackLow: fallbackLow,
       ),
       footagePerScene: map['footage_per_scene'] as int? ?? defaults.footagePerScene,
       ideKontenPerClick: map['ide_konten_per_click'] as int? ?? defaults.ideKontenPerClick,
@@ -618,8 +632,9 @@ class Costs {
       'naramotion_costs': naramotionCosts.toMap(),
       'motion_per_scene': motion_per_scene,
       'motion_good_per_scene': motion_good_per_scene,
+      'motion_low_per_scene': motion_low_per_scene,
       'footage_per_scene': footage_per_scene,
     };
   }
 }
-//......................................................//
+//Akhir Blok 8....................................................//

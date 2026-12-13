@@ -1,7 +1,8 @@
-//................................................................//
+//================================================================//
 // NAMA FILE: INPUT_SCRIPT_SCREEN.DART                            //
-// PATH: LIB/SCREENS/INPUT_SCRIPT_SCREEN.DART                     //
-//................................................................//
+// PATH/DIREKTORI: LIB/SCREENS/INPUT_SCRIPT_SCREEN.DART           //
+// FUNGSI UTAMA: FORM INPUT SCRIPT DENGAN TIER GOOD, STANDARD, LOW//
+//================================================================//
 
 //No ke-1.........................................................//
 // IMPORT DEPENDENSI & SETUP AWAL                                 //
@@ -15,17 +16,7 @@ import '../providers/user_provider.dart';
 import '../providers/config_provider.dart'; 
 import 'project_loading_screen.dart';
 import '../theme/app_theme.dart';
-
-/*
-KATEGORI_FITUR_UTAMA NO_URUT_05 (REVISI PARIPURNA - UI/UX REFINEMENT)
-Tujuan:
-- [FIX UI] Menggabungkan Aspect Ratio dan Visual Style ke dalam 1 baris.
-- [FIX UX] Menstandarkan ukuran font dropdown bahasa agar konsisten.
-- [NEW FEATURE] Pop up animasi peringatan token habis bergaya modern (Hijau/Putih).
-- [ANTI-REGRESI] Menjaga seluruh fungsi token, voice, dan database.
-- [NEW FEATURE] Toggle penggunaan Asset Overlay Effects untuk optimasi render.
-*/
-//................................................................//
+//Akhir Blok 1....................................................//
 
 //No ke-2.........................................................//
 // SETUP STATE DAN MAPS OPSI SUARA (VOICES)                       //
@@ -68,7 +59,7 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
   // State Tombol ON/OFF Project Description Overlay (Secara Default OFF)
   bool _showDescription = false;
   
-  // State Pilihan Level Biaya & Kualitas Model (Standard vs Good) - Default Standard
+  // State Pilihan Level Biaya & Kualitas Model (Good, Standard, Low) - Default Standard
   String _selectedCostLevel = 'Standard';
 
   // ==========================================
@@ -442,7 +433,7 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
       default: return _englishVoiceOptions;
     }
   }
-//................................................................//
+//Akhir Blok 2....................................................//
 
 //No ke-3.........................................................//
 // INIT, DISPOSE, & LOGIC (SUBMIT)                                //
@@ -504,30 +495,43 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
 
       final int currentBalance = userAsync.value!.tokenBalance;
       
-      // Biaya dinamis: Good (180 TM) vs Standard (120 TM) dari Firestore Config
+      // Biaya dinamis: Good (180 TM), Standard (120 TM), Low (100 TM)
       final int costPerScene = _selectedCostLevel == 'Good'
           ? (configAsync.value!.costs.motionGoodPerScene)
-          : (configAsync.value!.costs.motionPerScene);
+          : (_selectedCostLevel == 'Low'
+              ? (configAsync.value?.costs.motionLowPerScene ?? 100)
+              : (configAsync.value!.costs.motionPerScene));
 
-      // --- LOGIKA ESTIMASI SCENE (1 KALIMAT PER SEGMEN) ---
+      // --- LOGIKA ESTIMASI SCENE (LOW = PARAGRAF, STANDARD/GOOD = KALIMAT) ---
       final String text = _scriptController.text.trim();
-      final int textLength = text.length;
+      int estimatedScenes = 0;
 
-      int sentenceCount = 0;
-      if (textLength > 0) {
-        List<String> sentences = text.split(RegExp(r'[.!?]+'));
-        sentenceCount = sentences.where((s) => s.trim().isNotEmpty).length;
+      if (_selectedCostLevel == 'Low') {
+        // [JALUR LOW]: Estimasi berbasis paragraf utuh
+        if (text.isNotEmpty) {
+          final paragraphs = text.split(RegExp(r'\n\s*\n+')).where((p) => p.trim().isNotEmpty).toList();
+          estimatedScenes = paragraphs.isNotEmpty ? paragraphs.length : 1;
+        }
+      } else {
+        // [JALUR STANDARD & GOOD]: Estimasi berbasis kalimat
+        final int textLength = text.length;
+        int sentenceCount = 0;
+        if (textLength > 0) {
+          List<String> sentences = text.split(RegExp(r'[.!?]+'));
+          sentenceCount = sentences.where((s) => s.trim().isNotEmpty).length;
+        }
+
+        estimatedScenes = sentenceCount;
+        const int charRatio = 100;
+        int estimatedByLength = (textLength / charRatio).ceil();
+        
+        if (estimatedByLength > estimatedScenes) {
+          estimatedScenes = estimatedByLength;
+        }
       }
 
-      int estimatedScenes = sentenceCount;
-      const int charRatio = 100;
-      int estimatedByLength = (textLength / charRatio).ceil();
-      
-      if (estimatedByLength > estimatedScenes) {
-        estimatedScenes = estimatedByLength;
-      }
-      if (estimatedScenes == 0 && textLength > 0) estimatedScenes = 1;
-      // -----------------------------------------------------
+      if (estimatedScenes == 0 && text.isNotEmpty) estimatedScenes = 1;
+      // ------------------------------------------------------------------------
 
       final int requiredTokens = estimatedScenes * costPerScene;
 
@@ -569,10 +573,10 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
           showSubtitles: _showSubtitles,
           useAssetOverlayEffects: _useAssetOverlayEffects, 
           description: effectiveDescription,
-          showTitle: _showTitle, // [BARU]: Meneruskan status toggle ON/OFF Judul
+          showTitle: _showTitle,
           showDescription: _showDescription, 
           costLevel: _selectedCostLevel,
-          sentencesPerSegment: 1, // Kunci 1 kalimat per segmen
+          sentencesPerSegment: _selectedCostLevel == 'Low' ? 0 : 1, 
         );
 
         if (mounted) {
@@ -616,7 +620,7 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
       }
     }
   }
-//................................................................//
+//Akhir Blok 3....................................................//
 
 //No ke-4.........................................................//
 // BUILD UI & FORM LAYOUT                                         //
@@ -631,27 +635,36 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
     final userAsync = ref.watch(firestoreUserProvider);
     final configAsync = ref.watch(appConfigProvider);
 
-    // --- ESTIMASI REALTIME (1 KALIMAT PER SEGMEN) ---
+    // --- ESTIMASI REALTIME (LOW = PARAGRAF, STANDARD/GOOD = KALIMAT) ---
     final String text = _scriptController.text.trim();
     final int textLength = text.length;
 
-    int sentenceCount = 0;
-    if (textLength > 0) {
-      List<String> sentences = text.split(RegExp(r'[.!?]+'));
-      sentenceCount = sentences.where((s) => s.trim().isNotEmpty).length;
+    int estimatedScenes = 0;
+    if (_selectedCostLevel == 'Low') {
+      if (text.isNotEmpty) {
+        final paragraphs = text.split(RegExp(r'\n\s*\n+')).where((p) => p.trim().isNotEmpty).toList();
+        estimatedScenes = paragraphs.isNotEmpty ? paragraphs.length : 1;
+      }
+    } else {
+      int sentenceCount = 0;
+      if (textLength > 0) {
+        List<String> sentences = text.split(RegExp(r'[.!?]+'));
+        sentenceCount = sentences.where((s) => s.trim().isNotEmpty).length;
+      }
+
+      estimatedScenes = sentenceCount;
+      const int charRatio = 100;
+      int estimatedByLength = (textLength / charRatio).ceil();
+      
+      if (estimatedByLength > estimatedScenes) {
+        estimatedScenes = estimatedByLength;
+      }
     }
 
-    int estimatedScenes = sentenceCount;
-    const int charRatio = 100;
-    int estimatedByLength = (textLength / charRatio).ceil();
-    
-    if (estimatedByLength > estimatedScenes) {
-      estimatedScenes = estimatedByLength;
-    }
     if (estimatedScenes == 0 && textLength > 0) {
       estimatedScenes = 1;
     }
-    // ------------------------------------------------
+    // -------------------------------------------------------------------
     
     int currentBalance = 0;
     int costPerScene = 120;
@@ -666,7 +679,9 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
     configAsync.whenData((config) {
       costPerScene = _selectedCostLevel == 'Good'
           ? config.costs.motionGoodPerScene
-          : config.costs.motionPerScene;
+          : (_selectedCostLevel == 'Low'
+              ? (config.costs.motionLowPerScene)
+              : config.costs.motionPerScene);
       configReady = true;
     });
 
@@ -973,7 +988,7 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
                         ),
                         const SizedBox(height: 24),
                         
-                        // --- UI BERDAMPINGAN: OVERLAY & COST LEVEL (GOOD DI ATAS, STANDARD DI BAWAH, TANPA TM) ---
+                        // --- UI BERDAMPINGAN: OVERLAY & COST LEVEL (GOOD, STANDARD, LOW) ---
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -1022,7 +1037,7 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
                               ),
                             ),
                             const SizedBox(width: 16),
-                            // BAGIAN KANAN: COST LEVEL (GOOD DI ATAS, STANDARD DI BAWAH - TANPA EMBEL-EMBEL TM)
+                            // BAGIAN KANAN: COST LEVEL (GOOD, STANDARD, LOW)
                             Expanded(
                               child: DropdownButtonFormField<String>(
                                 value: _selectedCostLevel,
@@ -1038,6 +1053,10 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
                                   DropdownMenuItem(
                                     value: 'Standard', 
                                     child: Text(t('Standard', 'Standar'), overflow: TextOverflow.ellipsis),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'Low', 
+                                    child: Text(t('Low', 'Low'), overflow: TextOverflow.ellipsis),
                                   ),
                                 ],
                                 onChanged: (String? value) {
@@ -1147,5 +1166,5 @@ class _InputScriptScreenState extends ConsumerState<InputScriptScreen> {
       ),
     );
   }
- }
-//................................................................//
+}
+//Akhir Blok 4....................................................//

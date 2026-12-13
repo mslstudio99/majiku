@@ -17,6 +17,7 @@ import '../services/firestore_marketplace_service.dart';
 import '../services/marketplace_chat_service.dart';
 import 'marketplace_chat_room_screen.dart';
 import 'marketplace_inventory_screen.dart';
+import 'marketplace_sales_report_screen.dart'; // [BARU]: Navigasi Layar Laporan Penjualan Studio
 import 'marketplace_seller_profile_screen.dart';
 import 'product_upload_content.dart';
 //............................................................................//
@@ -163,13 +164,19 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
 //............................................................................//
 
 //No ke-5....................................................................//
-//STUDIO DASHBOARD & SHOWROOM HEADER CARD (DILENGKAPI INBOX PESAN PEMBELI)   //
+//STUDIO DASHBOARD, ROLE AWARE HEADER & ACTION MENU (DENGAN TAMBAH SUB-SELLER)//
   Widget _buildStudioDashboard(String Function(String, String) t, bool isIndo) {
     final seller = _sellerProfile;
     final sellerKey = seller?.sellerId.isNotEmpty == true
         ? seller!.sellerId
         : (seller?.id ?? '');
     final catName = seller?.businessCategory ?? '';
+    final currentUid = _currentUser?.uid ?? '';
+    final currentEmail = _currentUser?.email ?? '';
+
+    // [DETEKSI IDENTITAS PERAN]: Pemilik Toko vs Sub-Seller
+    final bool isOwner = seller?.isOwner(currentUid) ?? false;
+    final bool isSubSeller = !isOwner && (seller?.isSubSeller(currentEmail) ?? false);
 
     return RefreshIndicator(
       color: Colors.amberAccent,
@@ -178,7 +185,7 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
       child: ListView(
         padding: const EdgeInsets.all(18),
         children: [
-          // 1. Kartu Header Identitas Showroom Dealer
+          // 1. Kartu Header Identitas Showroom
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -234,9 +241,36 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                         ],
                       ),
                       const SizedBox(height: 3),
-                      Text(
-                        seller?.handle.isNotEmpty == true ? seller!.handle : '@bisnis',
-                        style: const TextStyle(color: Colors.amberAccent, fontSize: 12),
+                      Row(
+                        children: [
+                          Text(
+                            seller?.handle.isNotEmpty == true ? seller!.handle : '@bisnis',
+                            style: const TextStyle(color: Colors.amberAccent, fontSize: 12),
+                          ),
+                          const SizedBox(width: 8),
+                          // [BADGE PERAN USER DI TOKO]: OWNER vs SUB SELLER
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isOwner
+                                  ? Colors.blueAccent.withOpacity(0.2)
+                                  : Colors.tealAccent.withOpacity(0.2),
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: isOwner ? Colors.blueAccent : Colors.tealAccent,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Text(
+                              isOwner ? 'OWNER' : (isSubSeller ? 'SUB SELLER' : 'SELLER'),
+                              style: TextStyle(
+                                color: isOwner ? Colors.blueAccent : Colors.tealAccent,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -267,28 +301,30 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
           ),
           const SizedBox(height: 12),
 
-          // [MENU 1]: Profil Seller (Ringkas & Tegas)
-          _buildMenuCard(
-            icon: Icons.storefront_rounded,
-            iconColor: Colors.cyanAccent,
-            title: t('Seller Profile', 'Profil Seller'),
-            subtitle: t(
-              'Manage business name, WhatsApp, full address, Google Maps link, and category',
-              'Kelola nama bisnis, WhatsApp, alamat lengkap, link Google Maps, dan kategori',
+          // [MENU 1]: Profil Seller (KHUSUS PEMILIK TOKO / OWNER)
+          if (isOwner) ...[
+            _buildMenuCard(
+              icon: Icons.storefront_rounded,
+              iconColor: Colors.cyanAccent,
+              title: t('Seller Profile', 'Profil Seller'),
+              subtitle: t(
+                'Manage business name, WhatsApp, full address, Google Maps link, and category',
+                'Kelola nama bisnis, WhatsApp, alamat lengkap, link Google Maps, dan kategori',
+              ),
+              badgeText: t('Profile', 'Profil'),
+              onTap: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const MarketplaceSellerProfileScreen(),
+                  ),
+                );
+                _verifyAccessAndLoadProfile();
+              },
             ),
-            badgeText: t('Profile', 'Profil'),
-            onTap: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const MarketplaceSellerProfileScreen(),
-                ),
-              );
-              _verifyAccessAndLoadProfile();
-            },
-          ),
-          const SizedBox(height: 14),
+            const SizedBox(height: 14),
+          ],
 
-          // [MENU 2]: Pesan Inbox (Ringkas & Dilengkapi Live Badge)
+          // [MENU 2]: Pesan Inbox (Dapat Diakses Owner & Sub-Seller)
           StreamBuilder<int>(
             stream: _chatService.streamSellerUnreadCount(sellerKey),
             builder: (context, unreadSnapshot) {
@@ -314,14 +350,14 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
           ),
           const SizedBox(height: 14),
 
-          // [MENU 3]: Upload Produk Baru (Ringkas)
+          // [MENU 3]: Upload Produk Baru (Dapat Diakses Owner & Sub-Seller)
           _buildMenuCard(
             icon: Icons.add_to_photos_rounded,
             iconColor: Colors.amberAccent,
             title: t('Upload New Product', 'Upload Produk Baru'),
             subtitle: t(
-              'Smart vehicle form, 9:16 portrait photos, Gemini AI persuasive script & promo audio',
-              'Form kendaraan pintar, foto portrait 9:16, naskah promosi & audio suara AI Gemini',
+              'Smart product form, 9:16 portrait photos, Gemini AI persuasive script & promo audio',
+              'Form produk pintar, foto portrait 9:16, naskah promosi & audio suara AI Gemini',
             ),
             badgeText: '9:16 AI Promo',
             onTap: () {
@@ -334,13 +370,13 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
           ),
           const SizedBox(height: 14),
 
-          // [MENU 4]: Manajemen Stok Produk (Ringkas)
+          // [MENU 4]: Manajemen Stok Produk (Dapat Diakses Owner & Sub-Seller)
           _buildMenuCard(
             icon: Icons.inventory_2_rounded,
             iconColor: Colors.purpleAccent,
             title: t('Product Stock Management', 'Manajemen Stok Produk'),
             subtitle: t(
-              'Manage published vehicles, views, toggle Sold Out status, or remove units',
+              'Manage published units, views, toggle Sold Out status, or remove units',
               'Pantau unit terbit, views, tandai Terjual (Sold Out), atau hapus postingan',
             ),
             badgeText: t('Stock', 'Stok'),
@@ -354,7 +390,60 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
               );
             },
           ),
-          const SizedBox(height: 30),
+          const SizedBox(height: 14),
+
+          // [MENU 5 - RESMI]: Tambah & Kelola Sub-Seller (DITARUH DI BAWAH STOK PRODUK, KHUSUS OWNER)
+          if (isOwner) ...[
+            StreamBuilder<MarketplaceSellerModel?>(
+              stream: _service.streamSellerProfile(sellerKey),
+              builder: (context, snapshot) {
+                final currentSeller = snapshot.data ?? seller;
+                final subCount = currentSeller?.subSellerEmails.length ?? 0;
+
+                return _buildMenuCard(
+                  icon: Icons.group_add_rounded,
+                  iconColor: Colors.tealAccent,
+                  title: t('Manage Sub-Sellers', 'Tambah Sub-Seller'),
+                  subtitle: t(
+                    'Add up to 5 email accounts to assist with uploads, chats, and inventory',
+                    'Tambah hingga 5 email staf untuk upload produk, balas chat & kelola stok',
+                  ),
+                  badgeText: '$subCount / 5 Sub-Seller',
+                  badgeBgColor: Colors.tealAccent.withOpacity(0.18),
+                  badgeTextColor: Colors.tealAccent,
+                  onTap: () {
+                    _showManageSubSellersSheet(context, sellerKey, t, isIndo);
+                  },
+                );
+              },
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          // [MENU 6 - RESMI]: Laporan Penjualan (DITARUH DI BAWAH SUB-SELLER)
+          _buildMenuCard(
+            icon: Icons.analytics_rounded,
+            iconColor: Colors.greenAccent,
+            title: t('Sales Report & Analytics', 'Laporan Penjualan'),
+            subtitle: t(
+              'Track sold units, estimated revenue, conversion rate, buyer leads, and total views',
+              'Pantau unit terjual, perkiraan pendapatan, rasio konversi, prospek chat & total views',
+            ),
+            badgeText: t('Report', 'Laporan'),
+            badgeBgColor: Colors.greenAccent.withOpacity(0.18),
+            badgeTextColor: Colors.greenAccent,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => MarketplaceSalesReportScreen(
+                    sellerId: sellerKey,
+                    storeName: seller?.storeName ?? (_currentUser?.displayName ?? 'Toko Saya'),
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 20),
         ],
       ),
     );
@@ -362,7 +451,7 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
 //............................................................................//
 
 //No ke-6....................................................................//
-//CUSTOM UI MENU CARDS & SELLER INBOX MODAL SHEET (TERPUSAT LINTAS PRODUK)   //
+//CUSTOM UI MENU CARDS, INBOX MODAL SHEET & SUB-SELLER MANAGEMENT MODAL     //
   Widget _buildMenuCard({
     required IconData icon,
     required Color iconColor,
@@ -448,7 +537,7 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
     );
   }
 
-  // --- [BARU & PARIPURNA]: LEMBAR KOTAK MASUK TERPUSAT SELLER (ALL INBOX) ---
+  // --- [LEMBAR INBOX PESAN PEMBELI] ---
   void _showSellerInboxSheet(
     BuildContext context,
     String sellerId,
@@ -488,7 +577,6 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
               ),
               const SizedBox(height: 14),
 
-              // Header Dialog Inbox
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -510,7 +598,6 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
               ),
               const Divider(color: Colors.white12, height: 16),
 
-              // Stream Seluruh Pesan Masuk via collectionGroup('chats')
               Expanded(
                 child: StreamBuilder<List<MarketplaceChatRoomModel>>(
                   stream: _chatService.streamSellerInbox(sellerId),
@@ -567,7 +654,6 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
                               onTap: () {
-                                // Rekonstruksi model produk untuk membuka ruang obrolan seller
                                 final productForChat = MarketplaceProductModel(
                                   id: room.productId,
                                   sellerId: room.sellerId,
@@ -594,7 +680,7 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                                       buyerName: room.buyerName,
                                       buyerEmail: room.buyerEmail,
                                       buyerAvatarUrl: room.buyerAvatarUrl,
-                                      isSellerPerspective: true, // [KUNCI]: Sudut Pandang Seller!
+                                      isSellerPerspective: true,
                                     ),
                                   ),
                                 );
@@ -603,7 +689,6 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                                 padding: const EdgeInsets.all(12),
                                 child: Row(
                                   children: [
-                                    // Thumbnail Foto Unit
                                     ClipRRect(
                                       borderRadius: BorderRadius.circular(8),
                                       child: room.productImageUrl.isNotEmpty
@@ -616,19 +701,17 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                                                 width: 52,
                                                 height: 52,
                                                 color: Colors.white12,
-                                                child: const Icon(Icons.directions_car, color: Colors.white38),
+                                                child: const Icon(Icons.inventory_2, color: Colors.white38),
                                               ),
                                             )
                                           : Container(
                                               width: 52,
                                               height: 52,
                                               color: Colors.white12,
-                                              child: const Icon(Icons.directions_car, color: Colors.white38),
+                                              child: const Icon(Icons.inventory_2, color: Colors.white38),
                                             ),
                                     ),
                                     const SizedBox(width: 12),
-
-                                    // Info Unit & Cuplikan Chat
                                     Expanded(
                                       child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -667,8 +750,6 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-
-                                    // Badge Unread & Jam
                                     Column(
                                       crossAxisAlignment: CrossAxisAlignment.end,
                                       children: [
@@ -708,6 +789,332 @@ class _SellerStudioScreenState extends ConsumerState<SellerStudioScreen> {
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  // --- [RESMI & PARIPURNA: LEMBAR KELOLA SUB-SELLER (MAKS 5 EMAIL)] ---
+  void _showManageSubSellersSheet(
+    BuildContext context,
+    String sellerId,
+    String Function(String, String) t,
+    bool isIndo,
+  ) {
+    final emailController = TextEditingController();
+    bool isAdding = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF16161A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setSheetState) {
+            return Container(
+              height: MediaQuery.of(context).size.height * 0.78,
+              padding: EdgeInsets.only(
+                top: 14,
+                left: 20,
+                right: 20,
+                bottom: MediaQuery.of(context).viewInsets.bottom + 18,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 44,
+                      height: 4,
+                      decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.group_add_rounded, color: Colors.tealAccent, size: 24),
+                          const SizedBox(width: 8),
+                          Text(
+                            t('Sub-Sellers (Max 5)', 'Sub-Seller (Maks 5)'),
+                            style: const TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    t(
+                      'Sub-Sellers can assist with product uploads, live inbox chats, and inventory management for this store.',
+                      'Sub-Seller dapat membantu upload produk baru, membalas chat inbox, dan mengelola stok unit toko ini.',
+                    ),
+                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                  ),
+                  const Divider(color: Colors.white12, height: 18),
+
+                  // Stream Realtime Data Toko untuk List Sub-Seller
+                  Expanded(
+                    child: StreamBuilder<MarketplaceSellerModel?>(
+                      stream: _service.streamSellerProfile(sellerId),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState == ConnectionState.waiting) {
+                          return const Center(child: CircularProgressIndicator(color: Colors.tealAccent));
+                        }
+
+                        final currentSeller = snapshot.data;
+                        final subEmails = currentSeller?.subSellerEmails ?? [];
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // 1. FORM INPUT TAMBAH EMAIL SUB-SELLER
+                            if (subEmails.length < 5) ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: emailController,
+                                      keyboardType: TextInputType.emailAddress,
+                                      style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                                      decoration: InputDecoration(
+                                        hintText: t('Enter registered user email...', 'Ketik email pengguna terdaftar...'),
+                                        hintStyle: const TextStyle(color: Colors.white24, fontSize: 12.5),
+                                        prefixIcon: const Icon(Icons.email_outlined, color: Colors.tealAccent, size: 18),
+                                        filled: true,
+                                        fillColor: const Color(0xFF1E1E24),
+                                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.tealAccent,
+                                      foregroundColor: Colors.black,
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                    ),
+                                    onPressed: isAdding
+                                        ? null
+                                        : () async {
+                                            final inputEmail = emailController.text.trim().toLowerCase();
+                                            if (inputEmail.isEmpty || !inputEmail.contains('@')) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(t('Enter a valid email address.', 'Masukkan alamat email yang valid.')),
+                                                  backgroundColor: Colors.redAccent,
+                                                ),
+                                              );
+                                              return;
+                                            }
+
+                                            setSheetState(() => isAdding = true);
+                                            final res = await _service.addSubSeller(
+                                              sellerId: sellerId,
+                                              targetEmail: inputEmail,
+                                            );
+                                            setSheetState(() => isAdding = false);
+
+                                            if (res['success'] == true) {
+                                              emailController.clear();
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(res['message'] ?? 'Sub-Seller berhasil ditambahkan.'),
+                                                    backgroundColor: const Color(0xFF10B981),
+                                                  ),
+                                                );
+                                              }
+                                            } else {
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(res['message'] ?? 'Gagal menambahkan sub-seller.'),
+                                                    backgroundColor: Colors.redAccent,
+                                                  ),
+                                                );
+                                              }
+                                            }
+                                          },
+                                    child: isAdding
+                                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                                        : Text(t('Add', 'Tambah'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                            ] else ...[
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.amberAccent.withOpacity(0.12),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.amberAccent.withOpacity(0.4)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.info_outline, color: Colors.amberAccent, size: 18),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        t('Maximum limit reached (5/5 Sub-Sellers).', 'Batas maksimal 5 Sub-Seller telah penuh.'),
+                                        style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                            ],
+
+                            // 2. DAFTAR EMAIL SUB-SELLER AKTIF
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  t('ACTIVE SUB-SELLERS', 'DAFTAR SUB-SELLER AKTIF'),
+                                  style: const TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                                ),
+                                Text(
+                                  '${subEmails.length} / 5',
+                                  style: TextStyle(
+                                    color: subEmails.length >= 5 ? Colors.redAccent : Colors.tealAccent,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+
+                            if (subEmails.isEmpty)
+                              Expanded(
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.group_off_outlined, color: Colors.white24, size: 48),
+                                      const SizedBox(height: 10),
+                                      Text(
+                                        t('No Sub-Sellers added yet.', 'Belum ada Sub-Seller yang ditambahkan.'),
+                                        style: const TextStyle(color: Colors.white54, fontSize: 13),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        t('Invite assistants to help manage your store.', 'Undang staf untuk membantu operasional toko Anda.'),
+                                        style: const TextStyle(color: Colors.white30, fontSize: 11),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else
+                              Expanded(
+                                child: ListView.separated(
+                                  itemCount: subEmails.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (context, idx) {
+                                    final subEmail = subEmails[idx];
+
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF1E1E24),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: Colors.white12),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(Icons.verified_user_rounded, color: Colors.tealAccent, size: 20),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              subEmail,
+                                              style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+                                            tooltip: t('Revoke Access', 'Cabut Akses'),
+                                            onPressed: () async {
+                                              final confirmed = await showDialog<bool>(
+                                                context: context,
+                                                builder: (dialogContext) => AlertDialog(
+                                                  backgroundColor: const Color(0xFF1E1E24),
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                                  title: Text(
+                                                    t('Revoke Sub-Seller Access?', 'Cabut Akses Sub-Seller?'),
+                                                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                                                  ),
+                                                  content: Text(
+                                                    isIndo
+                                                        ? 'Apakah Anda yakin ingin mencabut akses Sub-Seller dari "$subEmail"?'
+                                                        : 'Are you sure you want to revoke Sub-Seller access for "$subEmail"?',
+                                                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                                                  ),
+                                                  actions: [
+                                                    TextButton(
+                                                      child: Text(t('Cancel', 'Batal'), style: const TextStyle(color: Colors.white54)),
+                                                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                                                    ),
+                                                    ElevatedButton(
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: Colors.redAccent,
+                                                        foregroundColor: Colors.white,
+                                                      ),
+                                                      child: Text(t('Revoke', 'Ya, Cabut'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                                                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+
+                                              if (confirmed == true) {
+                                                final res = await _service.removeSubSeller(
+                                                  sellerId: sellerId,
+                                                  targetEmail: subEmail,
+                                                );
+
+                                                if (context.mounted) {
+                                                  ScaffoldMessenger.of(context).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(res['message'] ?? 'Akses dicabut.'),
+                                                      backgroundColor: res['success'] == true ? const Color(0xFF10B981) : Colors.redAccent,
+                                                    ),
+                                                  );
+                                                }
+                                              }
+                                            },
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
         );
       },
     );

@@ -5,7 +5,7 @@
 //============================================================================//
 
 //No ke-1....................................................................//
-//MODEL PENGGUNA DAN KONVERSI FIRESTORE                                      //
+//MODEL PENGGUNA DAN KONVERSI FIRESTORE (MULTI-ROLE: SUPERADMIN, SUB-ADMIN, CREATOR, SELLER)//
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 
@@ -17,9 +17,12 @@ class AppUser {
   // [TIER MURNI]: Paket Langganan / Kuota Token AI Majiku (free, basic, pro, dll)
   final String userTier;
   
-  // [ROLE MURNI]: Wewenang & Hak Akses Sistem MyTube (admin, creator, user)
+  // [ROLE MURNI]: Wewenang & Hak Akses Sistem
   final String role;
   final bool isMytubeAdmin;
+  final bool isSubAdminRole; // [BARU]: Flag resmi Sub-Admin
+  final bool isSeller; // Flag resmi Seller Marketplace
+  final String? sellerId; // ID Toko Marketplace
 
   final int tokenBalance;
   
@@ -38,8 +41,11 @@ class AppUser {
     required this.email,
     this.displayName,
     required this.userTier,
-    this.role = 'user', // Default aman untuk ribuan akun penonton lama
+    this.role = 'user',
     this.isMytubeAdmin = false,
+    this.isSubAdminRole = false,
+    this.isSeller = false,
+    this.sellerId,
     required this.tokenBalance,
     this.isEmailVerified = true,
     this.hasReceivedWelcomeBonus = true,
@@ -49,19 +55,36 @@ class AppUser {
     this.deviceInfo,
   });
 
-  // --- GETTER CERDAS OTORISASI (ANTI-REGRESI) ---
-  /// Memeriksa apakah pengguna memiliki hak akses Admin Pusat MyTube
-  bool get isAdmin =>
-      role.toLowerCase() == 'admin' ||
-      role.toLowerCase() == 'mytube_admin' ||
-      isMytubeAdmin ||
-      userTier.toLowerCase() == 'admin'; // Jembatan akun admin lama
+  // --- GETTER CERDAS OTORISASI BERJENJANG (SUPERADMIN VS SUB-ADMIN) ---
+  
+  /// [SUPERADMIN]: Pemegang otoritas tertinggi mutlak (Pusat Majiku)
+  bool get isSuperAdmin =>
+      email.toLowerCase().trim() == 'mohsyahiral@gmail.com' ||
+      role.toLowerCase().trim() == 'admin' ||
+      userTier.toLowerCase().trim() == 'admin';
 
-  /// Memeriksa apakah pengguna memiliki hak akses Kreator (atau Admin)
+  /// [SUB-ADMIN]: Staf pembantu Admin Utama (Bisa kelola tugas admin, kecuali angkat sub-admin)
+  bool get isSubAdmin =>
+      role.toLowerCase().contains('sub-admin') || isSubAdminRole;
+
+  /// [HAK KELOLA ADMIN]: Superadmin ATAU Sub-Admin
+  bool get hasAdminPrivileges => isSuperAdmin || isSubAdmin;
+
+  /// Kompatibilitas mundur getter isAdmin (Superadmin)
+  bool get isAdmin => isSuperAdmin;
+
+  /// Memeriksa apakah pengguna memiliki hak akses Kreator MyTube (atau Admin Privileges)
   bool get isCreator =>
-      role.toLowerCase() == 'creator' ||
+      role.toLowerCase().contains('creator') ||
       userTier.toLowerCase() == 'creator' ||
-      isAdmin;
+      hasAdminPrivileges;
+
+  /// Memeriksa apakah pengguna memiliki hak akses Seller Marketplace (atau Admin Privileges)
+  bool get isSellerRole =>
+      role.toLowerCase().contains('seller') ||
+      isSeller ||
+      (sellerId != null && sellerId!.trim().isNotEmpty) ||
+      hasAdminPrivileges;
 
   /// Helper: Membuat instance 'kosong' atau default (Initial State)
   static AppUser get empty {
@@ -71,6 +94,9 @@ class AppUser {
       userTier: 'free',
       role: 'user',
       isMytubeAdmin: false,
+      isSubAdminRole: false,
+      isSeller: false,
+      sellerId: null,
       tokenBalance: 0,
       isEmailVerified: false,
       hasReceivedWelcomeBonus: false,
@@ -82,20 +108,16 @@ class AppUser {
     firebase_auth.User authUser,
     DocumentSnapshot<Map<String, dynamic>> doc,
   ) {
-    // 1. Ambil data mentah dari dokumen
     final Map<String, dynamic> data = doc.data() ?? {}; 
-
-    // 2. Saldo token mutlak dari database
     final int balance = (data['tokenBalance'] ?? 0).toInt();
-
-    // 3. Fallback untuk userTier paket langganan
     final String tier = data['userTier'] as String? ?? 'free';
 
-    // 4. [PIPA ROLE MURNI]: Tarik role dan flag admin secara mandiri
     final String userRole = data['role'] as String? ?? 'user';
-    final bool adminFlag = (data['is_mytube_admin'] as bool?) ?? (userRole.toLowerCase() == 'admin');
+    final bool adminFlag = (data['is_mytube_admin'] as bool?) ?? (userRole.toLowerCase().contains('admin'));
+    final bool subAdminFlag = (data['is_sub_admin'] as bool?) ?? userRole.toLowerCase().contains('sub-admin');
+    final bool sellerFlag = (data['is_seller'] as bool?) ?? userRole.toLowerCase().contains('seller');
+    final String? mappedSellerId = data['seller_id']?.toString();
 
-    // 5. [ANTI-REGRESI AKUN LAMA]: Status verifikasi email & bonus
     final bool emailVerified = data['isEmailVerified'] as bool? ?? true;
     final bool welcomeBonus = data['hasReceivedWelcomeBonus'] as bool? ?? true;
 
@@ -106,6 +128,9 @@ class AppUser {
       userTier: tier,
       role: userRole,
       isMytubeAdmin: adminFlag,
+      isSubAdminRole: subAdminFlag,
+      isSeller: sellerFlag,
+      sellerId: mappedSellerId,
       tokenBalance: balance,
       isEmailVerified: emailVerified,
       hasReceivedWelcomeBonus: welcomeBonus,
@@ -125,6 +150,9 @@ class AppUser {
       'userTier': userTier,
       'role': role,
       'is_mytube_admin': isMytubeAdmin,
+      'is_sub_admin': isSubAdminRole,
+      'is_seller': isSeller,
+      'seller_id': sellerId,
       'tokenBalance': tokenBalance,
       'isEmailVerified': isEmailVerified,
       'hasReceivedWelcomeBonus': hasReceivedWelcomeBonus,

@@ -78,8 +78,27 @@ class _MarketplaceInventoryScreenState
 //............................................................................//
 
 //No ke-3....................................................................//
-//LIFECYCLE, TOGGLE SOLD OUT & DELETE ACTION HANDLERS                        //
+//LIFECYCLE, TOGGLE SOLD OUT, EDIT PRICE & DELETE ACTION HANDLERS             //
   Future<void> _toggleSoldStatus(MarketplaceProductModel product, bool markSold, String Function(String, String) t) async {
+    // [PROTEKSI KETAT]: Layanan Jasa tidak bisa diubah statusnya menjadi Sold Out
+    if (product.isServiceProduct) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              t(
+                'Service products are always available and cannot be marked as sold out.',
+                'Layanan jasa selalu tersedia (Ready) dan tidak dapat ditandai terjual.',
+              ),
+            ),
+            backgroundColor: Colors.amberAccent,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
     try {
       await _service.toggleProductSoldStatus(
         product.id,
@@ -92,8 +111,8 @@ class _MarketplaceInventoryScreenState
           SnackBar(
             content: Text(
               markSold
-                  ? t('Unit marked as Sold Out!', 'Unit ditandai Terjual (Sold Out)!')
-                  : t('Unit is now Ready for sale!', 'Unit kembali Tersedia (Ready)!'),
+                  ? t('Product marked as Sold Out!', 'Produk ditandai Terjual (Sold Out)!')
+                  : t('Product is now Ready for sale!', 'Produk kembali Tersedia (Ready)!'),
             ),
             backgroundColor: markSold ? Colors.orangeAccent : const Color(0xFF10B981),
             behavior: SnackBarBehavior.floating,
@@ -104,7 +123,7 @@ class _MarketplaceInventoryScreenState
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal mengubah status unit: $e'),
+            content: Text('Gagal mengubah status produk: $e'),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -112,59 +131,319 @@ class _MarketplaceInventoryScreenState
     }
   }
 
+  /// [BARU]: Dialog Interaktif Edit Nominal Harga Jual Produk
+  Future<void> _editProductPrice(MarketplaceProductModel product, String Function(String, String) t, bool isIndo) async {
+    final priceController = TextEditingController(text: product.price.toInt().toString());
+    String currentFormattedPreview = _formatRupiah(product.price);
+
+    final updatedPrice = await showDialog<double>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1E1E24),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  const Icon(Icons.price_change_outlined, color: Colors.amberAccent, size: 26),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isIndo ? 'Ubah Harga Produk' : 'Edit Product Price',
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    product.title.toUpperCase(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: priceController,
+                    keyboardType: TextInputType.number,
+                    style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    decoration: InputDecoration(
+                      prefixText: 'Rp ',
+                      prefixStyle: const TextStyle(color: Colors.amberAccent, fontWeight: FontWeight.bold),
+                      labelText: isIndo ? 'Nominal Harga Baru' : 'New Price Amount',
+                      labelStyle: const TextStyle(color: Colors.white60, fontSize: 13),
+                      filled: true,
+                      fillColor: const Color(0xFF141418),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: Colors.amberAccent, width: 1.5),
+                      ),
+                    ),
+                    onChanged: (val) {
+                      final cleanVal = double.tryParse(val.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0.0;
+                      setDialogState(() {
+                        currentFormattedPreview = _formatRupiah(cleanVal);
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${isIndo ? "Tampilan:" : "Preview:"} $currentFormattedPreview',
+                    style: const TextStyle(color: Colors.amberAccent, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  child: Text(isIndo ? 'Batal' : 'Cancel', style: const TextStyle(color: Colors.white54)),
+                  onPressed: () => Navigator.of(ctx).pop(null),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.amberAccent,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  child: Text(isIndo ? 'Simpan Harga' : 'Save Price', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  onPressed: () {
+                    final cleanDigits = priceController.text.replaceAll(RegExp(r'[^0-9]'), '');
+                    final parsed = double.tryParse(cleanDigits);
+                    if (parsed != null && parsed >= 0) {
+                      Navigator.of(ctx).pop(parsed);
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(isIndo ? 'Masukkan nominal angka yang valid!' : 'Enter a valid price amount!'),
+                          backgroundColor: Colors.redAccent,
+                        ),
+                      );
+                    }
+                  },
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (updatedPrice != null && mounted) {
+      try {
+        final effectiveSellerKey = product.sellerId.isNotEmpty ? product.sellerId : _resolvedSellerId;
+        await _service.updateProductPrice(product.id, updatedPrice, sellerId: effectiveSellerKey);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isIndo
+                    ? 'Harga berhasil diperbarui menjadi ${_formatRupiah(updatedPrice)}'
+                    : 'Price successfully updated to ${_formatRupiah(updatedPrice)}',
+              ),
+              backgroundColor: const Color(0xFF10B981),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Gagal memperbarui harga: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  /// [ALUR RESMI PERSETUJUAN]: Pengajuan Permohonan Hapus Produk ke Admin & Sub-Admin
   Future<void> _deleteProduct(MarketplaceProductModel product, String Function(String, String) t, bool isIndo) async {
+    // Cegah duplikasi permohonan jika sedang menunggu persetujuan
+    if (product.status == 'PENDING_DELETE') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isIndo
+                ? 'Produk ini sudah diajukan untuk dihapus dan sedang ditinjau oleh Admin / Sub-Admin.'
+                : 'This product deletion request is already under review by Admin / Sub-Admin.',
+          ),
+          backgroundColor: Colors.orangeAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final reasonController = TextEditingController();
+    String? validationErrorMessage; // [BARU]: State error validasi tepat di dalam dialog
+
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E24),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            const Icon(Icons.delete_forever_rounded, color: Colors.redAccent, size: 28),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                isIndo ? 'Hapus Unit Ini?' : 'Delete This Unit?',
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) {
+            return AlertDialog(
+              backgroundColor: const Color(0xFF1E1E24),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  const Icon(Icons.delete_forever_rounded, color: Colors.redAccent, size: 28),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      isIndo ? 'Ajukan Hapus Produk?' : 'Request Product Deletion?',
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        content: Text(
-          isIndo
-              ? 'Unit "${product.title}" akan dihapus permanen dari etalase showroom. Tindakan ini tidak dapat dibatalkan.'
-              : 'Unit "${product.title}" will be permanently removed from your showroom. This action cannot be undone.',
-          style: const TextStyle(color: Colors.white70, fontSize: 13.5, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            child: Text(isIndo ? 'Batal' : 'Cancel', style: const TextStyle(color: Colors.white54)),
-            onPressed: () => Navigator.of(ctx).pop(false),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.redAccent,
-              foregroundColor: Colors.white,
-            ),
-            child: Text(isIndo ? 'Ya, Hapus' : 'Yes, Delete', style: const TextStyle(fontWeight: FontWeight.bold)),
-            onPressed: () => Navigator.of(ctx).pop(true),
-          ),
-        ],
-      ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isIndo
+                        ? 'Penghapusan produk "${product.title}" memerlukan persetujuan Admin atau Sub-Admin Pusat demi keamanan etalase.'
+                        : 'Deletion of "${product.title}" requires Admin or Sub-Admin approval for storefront safety.',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // [BARU & PROFESIONAL]: Banner Pop-up Tepat di Atas Kotak Pengisian (Merah & Teks Putih Bersih)
+                  if (validationErrorMessage != null) ...[
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 250),
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.shade700,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.redAccent, width: 1),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.redAccent.withOpacity(0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded, color: Colors.white, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              validationErrorMessage!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Kotak Pengisian Alasan Penghapusan
+                  TextField(
+                    controller: reasonController,
+                    maxLines: 2,
+                    style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                    decoration: InputDecoration(
+                      hintText: isIndo ? 'Alasan penghapusan (wajib diisi)...' : 'Reason for deletion (required)...',
+                      hintStyle: const TextStyle(color: Colors.white30, fontSize: 13),
+                      filled: true,
+                      fillColor: const Color(0xFF141418),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: Colors.redAccent, width: 1.5),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    onChanged: (val) {
+                      // Hilangkan banner merah seketika saat user mulai mengetik
+                      if (validationErrorMessage != null && val.trim().isNotEmpty) {
+                        setDialogState(() {
+                          validationErrorMessage = null;
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  child: Text(isIndo ? 'Batal' : 'Cancel', style: const TextStyle(color: Colors.white54)),
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.redAccent,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: Text(isIndo ? 'Kirim Pengajuan' : 'Submit Request', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  onPressed: () {
+                    // Validasi: Munculkan banner pop-up di atas TextField
+                    if (reasonController.text.trim().isEmpty) {
+                      setDialogState(() {
+                        validationErrorMessage = isIndo
+                            ? 'Harap cantumkan alasan penghapusan.'
+                            : 'Please enter the deletion reason.';
+                      });
+                      return;
+                    }
+                    Navigator.of(ctx).pop(true);
+                  },
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
 
     if (confirmed == true && mounted) {
-      final effectiveSellerKey = product.sellerId.isNotEmpty ? product.sellerId : _resolvedSellerId;
-      await _service.deleteProduct(product.id, sellerId: effectiveSellerKey);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isIndo ? 'Unit berhasil dihapus dari inventori.' : 'Unit successfully deleted.'),
-            backgroundColor: Colors.redAccent,
-            behavior: SnackBarBehavior.floating,
-          ),
+      try {
+        final effectiveSellerKey = product.sellerId.isNotEmpty ? product.sellerId : _resolvedSellerId;
+        await _service.requestDeleteProduct(
+          product: product,
+          deleteReason: reasonController.text.trim(),
+          sellerId: effectiveSellerKey,
         );
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isIndo
+                    ? 'Pengajuan hapus berhasil dikirim ke Admin / Sub-Admin untuk ditinjau.'
+                    : 'Deletion request successfully submitted for Admin / Sub-Admin review.',
+              ),
+              backgroundColor: Colors.blueAccent,
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Gagal mengirim permohonan hapus: $e'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        }
       }
     }
   }
@@ -205,7 +484,7 @@ class _MarketplaceInventoryScreenState
         backgroundColor: const Color(0xFF1E1E24),
         elevation: 0,
         title: Text(
-          t('Vehicle Inventory & Stock', 'Inventori Stok Unit Mobil'),
+          t('Product Inventory & Stock', 'Inventori Stok Produk'),
           style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold),
         ),
         leading: IconButton(
@@ -215,7 +494,7 @@ class _MarketplaceInventoryScreenState
         actions: [
           IconButton(
             icon: const Icon(Icons.add_to_photos_rounded, color: Colors.amberAccent, size: 22),
-            tooltip: t('Upload New Unit', 'Upload Unit Baru'),
+            tooltip: t('Upload New Product', 'Upload Produk Baru'),
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (context) => const ProductUploadContentScreen()),
@@ -233,7 +512,7 @@ class _MarketplaceInventoryScreenState
           labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
           tabs: [
             Tab(
-              icon: const Icon(Icons.directions_car_rounded, size: 19),
+              icon: const Icon(Icons.inventory_2_rounded, size: 19),
               text: t('Ready Stock', 'Tersedia (Ready)'),
             ),
             Tab(
@@ -305,27 +584,27 @@ class _MarketplaceInventoryScreenState
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              isSoldTab ? Icons.check_circle_outline_rounded : Icons.directions_car_filled_outlined,
+              isSoldTab ? Icons.check_circle_outline_rounded : Icons.inventory_2_outlined,
               color: Colors.white24,
               size: 64,
             ),
             const SizedBox(height: 16),
             Text(
               isSoldTab
-                  ? t('No Sold Out Units Yet', 'Belum Ada Unit yang Terjual')
-                  : t('No Ready Stock Units', 'Belum Ada Stok Mobil Tersedia'),
+                  ? t('No Sold Out Products Yet', 'Belum Ada Produk Terjual')
+                  : t('No Ready Stock Products', 'Belum Ada Stok Produk Tersedia'),
               style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 6),
             Text(
               isSoldTab
                   ? t(
-                      'Cars marked as Sold Out will appear here as your showroom success track record.',
-                      'Mobil yang Anda tandai Terjual akan muncul di sini sebagai portofolio keberhasilan showroom Anda.',
+                      'Products marked as Sold Out will appear here as your storefront success track record.',
+                      'Produk yang Anda tandai Terjual akan muncul di sini sebagai portofolio keberhasilan toko Anda.',
                     )
                   : t(
-                      'Upload your vehicle inventory to start generating AI promotions and receiving WhatsApp inquiries.',
-                      'Upload unit kendaraan Anda untuk mulai meracik narasi AI dan menerima chat peminat via WhatsApp.',
+                      'Upload your product inventory to start generating AI promotions and receiving WhatsApp inquiries.',
+                      'Upload stok produk Anda untuk mulai meracik narasi AI dan menerima chat peminat via WhatsApp.',
                     ),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white54, fontSize: 13, height: 1.4),
@@ -341,7 +620,7 @@ class _MarketplaceInventoryScreenState
                 ),
                 icon: const Icon(Icons.add_to_photos_rounded, size: 20),
                 label: Text(
-                  t('Upload First Vehicle', 'Upload Mobil Pertama'),
+                  t('Upload First Product', 'Upload Produk Pertama'),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
                 ),
                 onPressed: () {
@@ -359,25 +638,49 @@ class _MarketplaceInventoryScreenState
 //............................................................................//
 
 //No ke-6....................................................................//
-//INVENTORY CARD COMPONENT, METRICS ROW & STOCK STATUS TOGGLE                //
+//INVENTORY CARD COMPONENT, METRICS ROW & ACTIONS (EDIT PRICE, TOGGLE, DEL)  //
   Widget _buildProductInventoryCard(
     MarketplaceProductModel product,
     String Function(String, String) t,
     bool isIndo,
   ) {
     final firstPhoto = product.imageUrls.isNotEmpty ? product.imageUrls.first : '';
-    final carAttrs = product.carAttributes;
     final isProcessing = product.status == 'PROCESSING';
+    final isPendingDelete = product.status == 'PENDING_DELETE';
+
+    // [EKSTRAKSI ATRIBUT MULTI-FORM]:
+    final attrs = product.attributes;
+    final dynamic rawStock = attrs['stok'];
+    final String? satuan = attrs['satuan']?.toString().trim();
+    final String? luasTanah = attrs['luas_tanah']?.toString().trim();
+    final String? legalitas = attrs['legalitas']?.toString().trim();
+    final bool isService = product.isServiceProduct;
+
+    // [DETEKSI CERDAS NAMA FORMULIR ASAL PRODUK - WARNA SERAGAM CYAN ACCENT TERANG]:
+    String formBadgeLabel = 'Barang';
+    const Color formBadgeColor = Colors.cyanAccent;
+
+    if (attrs.containsKey('jenis_properti') || attrs.containsKey('luas_tanah') || attrs.containsKey('luas_bangunan')) {
+      formBadgeLabel = 'Properti';
+    } else if (isService || attrs.containsKey('jenis_jasa')) {
+      formBadgeLabel = 'Jasa';
+    } else if (attrs.containsKey('nomor_polisi') || attrs.containsKey('jenis_kendaraan')) {
+      formBadgeLabel = 'Kendaraan';
+    } else if (attrs.containsKey('jenis_produk') || attrs.containsKey('stok')) {
+      formBadgeLabel = 'Barang';
+    }
 
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF1E1E24),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: product.isSoldOut
-              ? Colors.white12
-              : (isProcessing ? Colors.orangeAccent.withOpacity(0.5) : Colors.white24),
-          width: 1,
+          color: isPendingDelete
+              ? Colors.redAccent.withOpacity(0.6)
+              : (product.isSoldOut
+                  ? Colors.white12
+                  : (isProcessing ? Colors.orangeAccent.withOpacity(0.5) : Colors.white24)),
+          width: isPendingDelete ? 1.5 : 1,
         ),
       ),
       child: Column(
@@ -398,17 +701,17 @@ class _MarketplaceInventoryScreenState
                     color: const Color(0xFF141418),
                     child: firstPhoto.isNotEmpty
                         ? Image.network(firstPhoto, fit: BoxFit.cover)
-                        : const Icon(Icons.directions_car_rounded, color: Colors.white24, size: 30),
+                        : const Icon(Icons.inventory_2_rounded, color: Colors.white24, size: 30),
                   ),
                 ),
                 const SizedBox(width: 14),
 
-                // Detail Informasi Unit
+                // Detail Informasi Produk
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Judul Mobil
+                      // Judul Produk
                       Text(
                         product.title.toUpperCase(),
                         maxLines: 2,
@@ -422,57 +725,100 @@ class _MarketplaceInventoryScreenState
                       ),
                       const SizedBox(height: 4),
 
-                      // Harga Jual Rupiah
-                      Text(
-                        _formatRupiah(product.price),
-                        style: const TextStyle(
-                          color: Colors.amberAccent,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-
-                      // Barisan Badge (Tahun, Transmisi, Pajak, Surat)
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
+                      // Harga Jual Rupiah + Shortcut Tombol Edit Harga
+                      Row(
                         children: [
-                          _buildBadge(carAttrs.transmisi, Colors.cyanAccent),
-                          _buildBadge('Th ${carAttrs.tahun}', Colors.white70),
-                          _buildBadge(
-                            carAttrs.pajakOn ? 'Pajak ON' : 'Pajak OFF',
-                            carAttrs.pajakOn ? const Color(0xFF10B981) : Colors.redAccent,
+                          Text(
+                            _formatRupiah(product.price),
+                            style: const TextStyle(
+                              color: Colors.amberAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
                           ),
-                          _buildBadge('Surat ${carAttrs.suratSurat}', Colors.amberAccent),
+                          const SizedBox(width: 6),
+                          if (!isPendingDelete)
+                            InkWell(
+                              onTap: () => _editProductPrice(product, t, isIndo),
+                              borderRadius: BorderRadius.circular(4),
+                              child: Padding(
+                                padding: const EdgeInsets.all(2),
+                                child: Icon(
+                                  Icons.edit_note_rounded,
+                                  color: Colors.amberAccent.withOpacity(0.85),
+                                  size: 20,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 6),
 
-                      // Indikator Status AI / Tayang
+                      // [SISTEM BADGE CERDAS BERBASIS NAMA FORMULIR ASLI]:
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          // 1. Badge Nama Formulir Asli (Kendaraan, Jasa, Properti, Barang) - Terang & Kontras Tinggi
+                          _buildBadge(formBadgeLabel, formBadgeColor),
+
+                          // 2. Badge Kota Lokasi Toko
+                          if (product.sellerCity.isNotEmpty)
+                            _buildBadge(product.sellerCity, Colors.white70),
+
+                          // 3. Badge Satuan Tarif (Khusus Layanan Jasa)
+                          if (isService && satuan != null && satuan.isNotEmpty)
+                            _buildBadge('Per $satuan', Colors.amberAccent),
+
+                          // 4. Badge Stok Barang / Unit (Untuk Form Non-Jasa jika ada data stok)
+                          if (!isService && rawStock != null) ...[
+                            _buildBadge(
+                              'Stok: $rawStock${satuan != null && satuan.isNotEmpty ? " $satuan" : ""}',
+                              Colors.amberAccent,
+                            ),
+                          ],
+
+                          // 5. Badge Spesifikasi Properti (Khusus Form Properti)
+                          if (luasTanah != null && luasTanah.isNotEmpty)
+                            _buildBadge('LT $luasTanah m²', Colors.lightGreenAccent),
+                          if (legalitas != null && legalitas.isNotEmpty)
+                            _buildBadge(legalitas, Colors.tealAccent),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+
+                      // Indikator Status AI / Tayang / Menunggu Persetujuan Hapus
                       Row(
                         children: [
                           Container(
                             width: 8,
                             height: 8,
                             decoration: BoxDecoration(
-                              color: isProcessing
-                                  ? Colors.orangeAccent
-                                  : (product.isSoldOut ? Colors.redAccent : Colors.lightGreenAccent),
+                              color: isPendingDelete
+                                  ? Colors.redAccent
+                                  : (isProcessing
+                                      ? Colors.orangeAccent
+                                      : (product.isSoldOut ? Colors.redAccent : Colors.lightGreenAccent)),
                               shape: BoxShape.circle,
                             ),
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            isProcessing
-                                ? t('PROCESSING AI NARRATION', 'MERACIK NARASI AI...')
-                                : (product.isSoldOut
-                                    ? t('SOLD OUT (TERJUAL)', 'TERJUAL (SOLD OUT)')
-                                    : t('ACTIVE / READY', 'AKTIF TAYANG')),
+                            isPendingDelete
+                                ? t('PENDING ADMIN DELETE APPROVAL', 'MENUNGGU PERSETUJUAN HAPUS')
+                                : (isProcessing
+                                    ? t('PROCESSING AI NARRATION', 'MERACIK NARASI AI...')
+                                    : (product.isSoldOut
+                                        ? t('SOLD OUT (TERJUAL)', 'TERJUAL (SOLD OUT)')
+                                        : (product.isServiceProduct
+                                            ? t('SERVICE ACTIVE (ALWAYS READY)', 'LAYANAN AKTIF (TERSEDIA)')
+                                            : t('ACTIVE / READY', 'AKTIF TAYANG')))),
                             style: TextStyle(
-                              color: isProcessing
-                                  ? Colors.orangeAccent
-                                  : (product.isSoldOut ? Colors.redAccent : Colors.lightGreenAccent),
+                              color: isPendingDelete
+                                  ? Colors.redAccent
+                                  : (isProcessing
+                                      ? Colors.orangeAccent
+                                      : (product.isSoldOut ? Colors.redAccent : Colors.lightGreenAccent)),
                               fontSize: 10.5,
                               fontWeight: FontWeight.bold,
                             ),
@@ -487,7 +833,7 @@ class _MarketplaceInventoryScreenState
           ),
           const Divider(color: Colors.white10, height: 1),
 
-          // Baris Bawah: Metrik Views & Tombol Aksi (Play, Toggle Sold Out, Delete)
+          // Baris Bawah: Metrik Views & Tombol Aksi
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: Row(
@@ -519,7 +865,7 @@ class _MarketplaceInventoryScreenState
                 const Spacer(),
 
                 // Tombol 1: Putar di Feed Player (Jika Ready)
-                if (product.isReady)
+                if (product.isReady && !isPendingDelete)
                   IconButton(
                     icon: const Icon(Icons.play_circle_fill_rounded, color: Colors.amberAccent, size: 26),
                     tooltip: t('View in Feed Player', 'Lihat di Pemutar Feed'),
@@ -532,23 +878,38 @@ class _MarketplaceInventoryScreenState
                     },
                   ),
 
-                // Tombol 2: Sakelar Tandai Terjual / Aktifkan Kembali
+                // Tombol 2: Ubah Harga Cepat
+                if (!isPendingDelete)
+                  IconButton(
+                    icon: const Icon(Icons.price_change_outlined, color: Colors.amberAccent, size: 22),
+                    tooltip: t('Edit Price', 'Ubah Harga'),
+                    onPressed: () => _editProductPrice(product, t, isIndo),
+                  ),
+
+                // Tombol 3: Sakelar Tandai Terjual / Aktifkan Kembali (KHUSUS PRODUK NON-JASA)
+                if (!product.isServiceProduct && !isPendingDelete)
+                  IconButton(
+                    icon: Icon(
+                      product.isSoldOut ? Icons.replay_rounded : Icons.check_circle_outline_rounded,
+                      color: product.isSoldOut ? Colors.lightGreenAccent : Colors.orangeAccent,
+                      size: 24,
+                    ),
+                    tooltip: product.isSoldOut
+                        ? t('Reactivate Product', 'Aktifkan Kembali')
+                        : t('Mark as Sold Out', 'Tandai Terjual (Sold Out)'),
+                    onPressed: () => _toggleSoldStatus(product, !product.isSoldOut, t),
+                  ),
+
+                // Tombol 4: Hapus Produk (Kirim Pengajuan ke Admin)
                 IconButton(
                   icon: Icon(
-                    product.isSoldOut ? Icons.replay_rounded : Icons.check_circle_outline_rounded,
-                    color: product.isSoldOut ? Colors.lightGreenAccent : Colors.orangeAccent,
-                    size: 24,
+                    isPendingDelete ? Icons.hourglass_top_rounded : Icons.delete_outline_rounded,
+                    color: isPendingDelete ? Colors.white38 : Colors.redAccent,
+                    size: 22,
                   ),
-                  tooltip: product.isSoldOut
-                      ? t('Reactivate Unit', 'Aktifkan Kembali')
-                      : t('Mark as Sold Out', 'Tandai Terjual (Sold Out)'),
-                  onPressed: () => _toggleSoldStatus(product, !product.isSoldOut, t),
-                ),
-
-                // Tombol 3: Hapus Unit
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 22),
-                  tooltip: t('Delete Unit', 'Hapus Unit'),
+                  tooltip: isPendingDelete
+                      ? t('Under Admin Review', 'Sedang Ditinjau Admin')
+                      : t('Request Deletion', 'Ajukan Hapus Produk'),
                   onPressed: () => _deleteProduct(product, t, isIndo),
                 ),
               ],

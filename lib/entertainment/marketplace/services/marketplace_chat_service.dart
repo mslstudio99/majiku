@@ -77,6 +77,18 @@ class MarketplaceChatService {
 
     try {
       final isBuyer = senderRole == 'buyer';
+      final isSeller = senderRole == 'seller';
+      final lowerText = cleanText.toLowerCase();
+
+      // [EVALUASI STATUS INQUIRY]:
+      String? inquiryStatus;
+      if (isSeller) {
+        if (lowerText.contains('sudah laku') || lowerText.contains('already sold')) {
+          inquiryStatus = 'SOLD_OUT';
+        } else if (lowerText.contains('masih ada') || lowerText.contains('still available')) {
+          inquiryStatus = 'AVAILABLE';
+        }
+      }
 
       // 1. Simpan/Merge data ruang obrolan & sematkan balon pesan ke dalam array
       await roomDocRef.set({
@@ -94,6 +106,7 @@ class MarketplaceChatService {
         'buyer_avatar_url': buyerAvatarUrl ?? '',
         'last_message': cleanText,
         'updated_at': FieldValue.serverTimestamp(),
+        if (inquiryStatus != null) 'inquiry_status': inquiryStatus,
         // Increment counter unread untuk pihak lawan
         if (isBuyer) 'unread_by_seller': FieldValue.increment(1),
         if (!isBuyer) 'unread_by_buyer': FieldValue.increment(1),
@@ -108,6 +121,24 @@ class MarketplaceChatService {
             'total_unread_inbox': FieldValue.increment(1),
           });
         } catch (_) {}
+      }
+
+      // 3. [OTOMASI INTEGRASI KE INVENTORI PRODUK]:
+      // Jika Seller memilih opsi 2 ("Maaf, sudah laku."), otomatis tandai produk SOLD_OUT di database
+      if (isSeller && inquiryStatus == 'SOLD_OUT') {
+        try {
+          await _firestore
+              .collection(colMarketplace)
+              .doc(sellerId)
+              .collection(subColProducts)
+              .doc(productId)
+              .update({
+            'status': 'SOLD_OUT',
+            'updated_at': FieldValue.serverTimestamp(),
+          });
+        } catch (err) {
+          debugPrint('[AUTO-MARK SOLD OUT ERROR]: $err');
+        }
       }
     } catch (e) {
       debugPrint('[MARKETPLACE CHAT SEND ERROR]: $e');
@@ -124,17 +155,21 @@ class MarketplaceChatService {
     required String productId,
     required String buyerId,
   }) {
-    if (sellerId.isEmpty || productId.isEmpty || buyerId.isEmpty) {
+    final cleanSellerId = sellerId.trim();
+    final cleanProductId = productId.trim();
+    final cleanBuyerId = buyerId.trim();
+
+    if (cleanSellerId.isEmpty || cleanProductId.isEmpty || cleanBuyerId.isEmpty) {
       return Stream.value(null);
     }
 
     return _firestore
         .collection(colMarketplace)
-        .doc(sellerId.trim())
+        .doc(cleanSellerId)
         .collection(subColProducts)
-        .doc(productId.trim())
+        .doc(cleanProductId)
         .collection(subColChats)
-        .doc(buyerId.trim())
+        .doc(cleanBuyerId)
         .snapshots()
         .map((doc) {
       if (doc.exists) {
@@ -146,24 +181,19 @@ class MarketplaceChatService {
         }
       }
       return null;
-    }).handleError((error) {
-      debugPrint('[MARKETPLACE CHAT ROOM STREAM ERROR]: $error');
-      return null;
     });
   }
 
-  /// Stream seluruh pesan masuk ke toko Seller (Query Terpusat collectionGroup lintas produk)
+  /// Stream seluruh pesan masuk ke toko Seller (Aman Multi-Listener & Broadcast)
   Stream<List<MarketplaceChatRoomModel>> streamSellerInbox(String sellerId) {
     final cleanSellerId = sellerId.trim();
     if (cleanSellerId.isEmpty) {
-      debugPrint('[MARKETPLACE SELLER INBOX]: Seller ID kosong, stream dibatalkan.');
       return Stream.value([]);
     }
 
     return _firestore
         .collectionGroup(subColChats)
         .where('seller_id', isEqualTo: cleanSellerId)
-        .orderBy('updated_at', descending: true)
         .snapshots()
         .map((snapshot) {
       final List<MarketplaceChatRoomModel> rooms = [];
@@ -174,25 +204,22 @@ class MarketplaceChatService {
           debugPrint('[MARKETPLACE SELLER INBOX PARSE ERROR] Doc ID ${doc.id}: $e');
         }
       }
+      // Pengurutan cerdas di memori: Pesan terbaru selalu di paling atas
+      rooms.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       return rooms;
-    }).handleError((error) {
-      debugPrint('[MARKETPLACE SELLER INBOX ERROR]: $error');
-      return <MarketplaceChatRoomModel>[];
     });
   }
 
-  /// Stream seluruh pertanyaan/obrolan keluar milik Calon Pembeli (Query Terpusat)
+  /// Stream seluruh pertanyaan/obrolan keluar milik Calon Pembeli (Aman Multi-Listener & Broadcast)
   Stream<List<MarketplaceChatRoomModel>> streamBuyerInquiries(String buyerId) {
     final cleanBuyerId = buyerId.trim();
     if (cleanBuyerId.isEmpty) {
-      debugPrint('[MARKETPLACE BUYER INQUIRIES]: Buyer ID kosong, stream dibatalkan.');
       return Stream.value([]);
     }
 
     return _firestore
         .collectionGroup(subColChats)
         .where('buyer_id', isEqualTo: cleanBuyerId)
-        .orderBy('updated_at', descending: true)
         .snapshots()
         .map((snapshot) {
       final List<MarketplaceChatRoomModel> inquiries = [];
@@ -203,10 +230,9 @@ class MarketplaceChatService {
           debugPrint('[MARKETPLACE BUYER INQUIRY PARSE ERROR] Doc ID ${doc.id}: $e');
         }
       }
+      // Pengurutan cerdas di memori: Pesan terbaru selalu di paling atas
+      inquiries.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       return inquiries;
-    }).handleError((error) {
-      debugPrint('[MARKETPLACE BUYER INQUIRIES ERROR]: $error');
-      return <MarketplaceChatRoomModel>[];
     });
   }
 //............................................................................//

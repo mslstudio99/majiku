@@ -100,8 +100,14 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
   final TextEditingController _merkController = TextEditingController();
   final TextEditingController _tahunController = TextEditingController();
   final TextEditingController _warnaController = TextEditingController();
-  final TextEditingController _kapasitasMesinController = TextEditingController(); // [BARU]: Kapasitas Mesin (CC)
+  final TextEditingController _kapasitasMesinController = TextEditingController();
   final TextEditingController _nomorPolisiController = TextEditingController();
+  
+  // [BARU]: Controller Jumlah Stok Unit Kendaraan (Default: 1)
+  final TextEditingController _stokController = TextEditingController(text: '1');
+  
+  // Controller Mata Uang Mandiri (Bisa diisi IDR, USD, MYR, EUR, dll)
+  final TextEditingController _currencyController = TextEditingController();
   final TextEditingController _hargaController = TextEditingController();
   late final TextEditingController _suratSuratController;
   final TextEditingController _keteranganController = TextEditingController();
@@ -143,14 +149,26 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     super.initState();
     _suratSuratController = TextEditingController();
 
-    // [AUTO-DETECT CERDAS NICHE TOKO]:
-    // Jika toko adalah Roda 2 -> Otomatis pilih Sepeda Motor
-    // Jika toko adalah Roda 4 -> Otomatis pilih Mobil
+    // Auto-detect Jenis Kendaraan dari kategori toko
     final category = widget.seller.businessCategory.toLowerCase();
     if (category.contains('roda 2') || category.contains('motor')) {
       _selectedJenisKendaraan = 'Sepeda Motor';
     } else {
       _selectedJenisKendaraan = 'Mobil';
+    }
+
+    // [DEFAULT MATA UANG CERDAS SESUAI NEGARA SELLER (TETAP BEBAS DIEDIT SELLER)]:
+    final country = widget.seller.country.toLowerCase();
+    if (country.contains('indonesia')) {
+      _currencyController.text = 'IDR';
+    } else if (country.contains('malaysia')) {
+      _currencyController.text = 'MYR';
+    } else if (country.contains('singapore')) {
+      _currencyController.text = 'SGD';
+    } else if (country.contains('japan')) {
+      _currencyController.text = 'JPY';
+    } else {
+      _currencyController.text = 'USD';
     }
   }
 
@@ -160,8 +178,10 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     _merkController.dispose();
     _tahunController.dispose();
     _warnaController.dispose();
-    _kapasitasMesinController.dispose(); // [DISPOSE CONTROLLER MESIN]
+    _kapasitasMesinController.dispose();
     _nomorPolisiController.dispose();
+    _stokController.dispose();
+    _currencyController.dispose();
     _hargaController.dispose();
     _suratSuratController.dispose();
     _keteranganController.dispose();
@@ -170,7 +190,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
 //............................................................................//
 
 //No ke-3....................................................................//
-//SMART AUTO-SORT ASCENDING & DRAG-AND-DROP REORDER LOGIC                    //
+//SMART AUTO-SORT ASCENDING, CAMERA/GALLERY PICKER & REORDER LOGIC          //
   int _naturalCompare(String a, String b) {
     final regex = RegExp(r'(\d+)|(\D+)');
     final aMatches = regex.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
@@ -194,23 +214,18 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
   }
 
   /// [AUTO-FIT LETTERBOX 9:16]: Membungkus foto lanskap/kotak ke dalam kanvas portrait 9:16
-  /// Lebar foto dipaskan 100% dan ruang kosong di atas & bawah diisi warna hitam pekat.
   Future<Uint8List> _fitToPortrait916(Uint8List originalBytes, ui.Image decodedImage) async {
     final int sw = decodedImage.width;
     final int sh = decodedImage.height;
 
-    // Rasio target portrait 9:16 = 0.5625
     final double currentRatio = sw / sh;
     const double targetRatio = 9.0 / 16.0;
 
-    // Jika foto sudah berorientasi portrait 9:16 atau lebih tinggi, langsung gunakan foto asli
     if ((currentRatio - targetRatio).abs() < 0.02 || currentRatio < targetRatio) {
       return originalBytes;
     }
 
     try {
-      // Untuk foto lanskap (16:9 dll) atau kotak (1:1):
-      // Lebar dipaskan 100% (targetWidth = sw), tinggi ditarik menjadi proporsional 9:16
       final int targetWidth = sw;
       final int targetHeight = (sw * 16 / 9).round();
 
@@ -220,14 +235,12 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
         Rect.fromLTWH(0, 0, targetWidth.toDouble(), targetHeight.toDouble()),
       );
 
-      // 1. Gambar latar belakang hitam pekat (letterbox atas dan bawah)
       final paintBg = Paint()..color = Colors.black;
       canvas.drawRect(
         Rect.fromLTWH(0, 0, targetWidth.toDouble(), targetHeight.toDouble()),
         paintBg,
       );
 
-      // 2. Gambar foto di tengah secara vertikal dengan lebar penuh 100% (tanpa gepeng & tanpa crop)
       final double dy = (targetHeight - sh) / 2.0;
       canvas.drawImage(decodedImage, Offset(0, dy), Paint());
 
@@ -245,7 +258,8 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     return originalBytes;
   }
 
-  Future<void> _pickImages(String Function(String, String) t) async {
+  /// [MODAL PEMILIH SUMBER FOTO: KAMERA HP VS GALERI DOKUMEN (BILINGUAL)]
+  void _showImageSourcePicker(String Function(String, String) t, bool isIndo) {
     final remainingSlots = 8 - _selectedImages.length;
     if (remainingSlots <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -256,6 +270,138 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
       );
       return;
     }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1E1E24),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 44,
+                    height: 4,
+                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
+                Text(
+                  t('Upload Unit Photo', 'Unggah Foto Unit'),
+                  style: const TextStyle(color: Colors.white, fontSize: 16.5, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  t(
+                    'Available slots: $remainingSlots photos remaining.',
+                    'Slot tersedia: tersisa $remainingSlots foto.',
+                  ),
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                const Divider(color: Colors.white12, height: 18),
+
+                // 1. OPSI: KAMERA HP LANGSUNG (LIVE CAMERA CAPTURE)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.amberAccent.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.photo_camera_rounded, color: Colors.amberAccent, size: 22),
+                  ),
+                  title: Text(
+                    t('Take Live Photo (Camera)', 'Ambil Foto Langsung (Kamera HP)'),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    t('Capture unit directly from device camera', 'Potret kendaraan langsung dengan kamera HP'),
+                    style: const TextStyle(color: Colors.white38, fontSize: 11),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _captureFromCamera(t);
+                  },
+                ),
+                const SizedBox(height: 6),
+
+                // 2. OPSI: GALERI / DOKUMEN PERANGKAT (MULTI-SELECT)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.cyanAccent.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.photo_library_rounded, color: Colors.cyanAccent, size: 22),
+                  ),
+                  title: Text(
+                    t('Choose from Gallery / Documents', 'Pilih dari Galeri / Dokumen Perangkat'),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  subtitle: Text(
+                    t('Select one or multiple photos at once', 'Pilih satu atau beberapa foto sekaligus dari galeri'),
+                    style: const TextStyle(color: Colors.white38, fontSize: 11),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickFromGallery(t);
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Ambil 1 Foto Langsung dari Kamera HP
+  Future<void> _captureFromCamera(String Function(String, String) t) async {
+    if (_selectedImages.length >= 8) return;
+
+    try {
+      final XFile? capturedFile = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 85,
+        maxWidth: 1080,
+      );
+
+      if (capturedFile == null) return;
+
+      final bytes = await capturedFile.readAsBytes();
+      final decodedImage = await decodeImageFromList(bytes);
+      final effectiveBytes = await _fitToPortrait916(bytes, decodedImage);
+
+      if (mounted) {
+        setState(() {
+          _selectedImages.add(ProductImageItem(
+            fileName: 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg',
+            bytes: effectiveBytes,
+          ));
+        });
+      }
+    } catch (e) {
+      debugPrint('[CAMERA ERROR]: $e');
+    }
+  }
+
+  /// Ambil Banyak Foto Sekaligus dari Galeri / Dokumen Perangkat
+  Future<void> _pickFromGallery(String Function(String, String) t) async {
+    final remainingSlots = 8 - _selectedImages.length;
+    if (remainingSlots <= 0) return;
 
     try {
       final List<XFile> pickedFiles = await _picker.pickMultiImage(
@@ -274,9 +420,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
 
         final bytes = await xfile.readAsBytes();
         final decodedImage = await decodeImageFromList(bytes);
-
-        // [PENERIMAAN TOTAL TANPA TOLAKAN]:
-        // Foto lanskap, kotak, atau portrait semuanya diterima & otomatis dipaskan ke rasio 9:16
         final effectiveBytes = await _fitToPortrait916(bytes, decodedImage);
 
         validItems.add(ProductImageItem(fileName: xfile.name, bytes: effectiveBytes));
@@ -292,7 +435,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     }
   }
 
-  /// [ATOMIC SWAP ENGINE]: Menukar posisi dua foto secara presisi (misal: Foto 3 ke 1, maka 1 otomatis ke 3)
+  /// [ATOMIC SWAP ENGINE]: Menukar posisi dua foto secara presisi
   void _swapImages(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= _selectedImages.length ||
         newIndex < 0 || newIndex >= _selectedImages.length ||
@@ -307,7 +450,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     });
   }
 
-  // Alias kompatibilitas
   void _reorderImages(int oldIndex, int newIndex) => _swapImages(oldIndex, newIndex);
 
   void _removeImage(int index) {
@@ -334,7 +476,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // OPSI PILIHAN JENIS KENDARAAN (LANGSUNG TAMPIL PALING ATAS - HEADER SPESIFIKASI DIHAPUS)
+          // OPSI PILIHAN JENIS KENDARAAN (LANGSUNG TAMPIL PALING ATAS)
           _buildJenisKendaraanHarmonika(t, isIndo),
           const SizedBox(height: 14),
 
@@ -403,7 +545,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
           ),
           const SizedBox(height: 14),
 
-          // [BARU]: Input Kapasitas Mesin (CC) persis di atas Nomor Polisi
+          // Input Kapasitas Mesin (CC)
           _buildTextField(
             controller: _kapasitasMesinController,
             label: t('Engine Capacity (CC)', 'Kapasitas Mesin (CC)'),
@@ -439,27 +581,68 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
           _buildPajakHarmonika(t, isIndo),
           const SizedBox(height: 14),
 
-          // Baris 6: Harga Jual Cash (RUPIAH, PEMISAH TITIK, MINIMAL 1 JUTA, MAKS 15)
+          // [BARU]: BARIS JUMLAH STOK UNIT KENDARAAN (BERADA DI ATAS HARGA)
           _buildTextField(
-            controller: _hargaController,
-            label: t('Selling Price - Cash (IDR)', 'Harga Jual (Cash) (Rp)'),
-            hint: t('e.g. 44.000.000 (Min. Rp 1.000.000)', 'Contoh: 44.000.000 (Min. Rp 1.000.000)'),
-            icon: Icons.payments_rounded,
+            controller: _stokController,
+            label: t('Stock Quantity', 'Jumlah Stok Unit'),
+            hint: '1',
+            icon: Icons.inventory_rounded,
             keyboardType: TextInputType.number,
-            maxLength: 15,
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              ThousandsSeparatorInputFormatter(),
-            ],
+            maxLength: 6,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             validator: (v) {
-              if (v == null || v.trim().isEmpty) return t('Price is required', 'Harga jual wajib diisi');
-              final raw = v.replaceAll('.', '').trim();
-              final pr = double.tryParse(raw);
-              if (pr == null || pr < 1000000) {
-                return t('Minimum price is Rp 1.000.000', 'Harga minimal Rp 1.000.000');
-              }
+              if (v == null || v.trim().isEmpty) return t('Required', 'Wajib diisi');
+              final st = int.tryParse(v.trim());
+              if (st == null || st < 0) return t('Invalid stock', 'Stok tidak valid');
               return null;
             },
+          ),
+          const SizedBox(height: 14),
+
+          // Baris 6: MATA UANG MANDIRI & HARGA JUAL CASH
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Kolom Mata Uang Mandiri (Bisa diisi IDR, USD, MYR, Rp, $, dll)
+              SizedBox(
+                width: 95,
+                child: _buildTextField(
+                  controller: _currencyController,
+                  label: t('Currency', 'Mata Uang'),
+                  hint: 'IDR',
+                  icon: Icons.monetization_on_rounded,
+                  maxLength: 6,
+                  inputFormatters: [UpperCaseTextFormatter()],
+                  validator: (v) => (v == null || v.trim().isEmpty) ? t('Required', 'Wajib') : null,
+                ),
+              ),
+              const SizedBox(width: 10),
+
+              // Kolom Nominal Harga Jual
+              Expanded(
+                child: _buildTextField(
+                  controller: _hargaController,
+                  label: t('Selling Price (Cash)', 'Harga Jual (Cash)'),
+                  hint: t('e.g. 150.000.000', 'Contoh: 150.000.000'),
+                  icon: Icons.payments_rounded,
+                  keyboardType: TextInputType.number,
+                  maxLength: 15,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    ThousandsSeparatorInputFormatter(),
+                  ],
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return t('Price is required', 'Harga jual wajib diisi');
+                    final raw = v.replaceAll('.', '').trim();
+                    final pr = double.tryParse(raw);
+                    if (pr == null || pr <= 0) {
+                      return t('Invalid price', 'Harga tidak valid');
+                    }
+                    return null;
+                  },
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 14),
 
@@ -519,7 +702,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
             ),
           ),
           const SizedBox(height: 12),
-          // [RESPONSIF]: 8 Foto (Web: 1 Baris / 8 Kolom | HP: 2 Baris / 4 Kolom)
           _buildReorderablePhotoGrid(t, isIndo),
           const SizedBox(height: 24),
 
@@ -890,7 +1072,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
               padding: const EdgeInsets.all(10),
               child: Row(
                 children: [
-                  // Opsi On (Hijau)
                   Expanded(
                     child: InkWell(
                       onTap: () {
@@ -928,7 +1109,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                   ),
                   const SizedBox(width: 8),
 
-                  // Opsi Off (Merah)
                   Expanded(
                     child: InkWell(
                       onTap: () {
@@ -1060,9 +1240,8 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
     );
   }
 
-  // --- [RESPONSIF]: GRID 8 FOTO DENGAN ADAPTIVE DRAG & DROP DAN QUICK SWAP ARROWS ---
+  // --- GRID 8 FOTO DENGAN PEMILIH KAMERA / GALERI BILINGUAL ---
   Widget _buildReorderablePhotoGrid(String Function(String, String) t, bool isIndo) {
-    // Deteksi Layar Lebar Web/Desktop vs Ponsel
     final bool isWeb = kIsWeb || MediaQuery.of(context).size.width >= 768;
     final int crossAxisCount = isWeb ? 8 : 4;
 
@@ -1091,8 +1270,8 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
               ),
               if (_selectedImages.length < 8)
                 TextButton.icon(
-                  onPressed: () => _pickImages(t),
-                  icon: const Icon(Icons.add_photo_alternate_rounded, color: Colors.amberAccent, size: 18),
+                  onPressed: () => _showImageSourcePicker(t, isIndo),
+                  icon: const Icon(Icons.add_a_photo_rounded, color: Colors.amberAccent, size: 18),
                   label: Text(
                     t('Add Photo', 'Tambah Foto'),
                     style: const TextStyle(color: Colors.amberAccent, fontSize: 12, fontWeight: FontWeight.bold),
@@ -1123,7 +1302,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                   builder: (context, candidateData, rejectedData) {
                     final bool isHovered = candidateData.isNotEmpty;
 
-                    // Konten Kartu Foto Aktif
                     final Widget photoCard = AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       decoration: BoxDecoration(
@@ -1152,7 +1330,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                               fit: BoxFit.cover,
                             ),
 
-                            // Indikator Visual Tukar saat foto diarahkan ke atas kartu
                             if (isHovered)
                               Container(
                                 color: Colors.amberAccent.withOpacity(0.3),
@@ -1161,7 +1338,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                                 ),
                               ),
 
-                            // Bar Bawah: Nomor Slot + Tombol Pintas Panah Tukar (◀ / ▶)
                             Positioned(
                               bottom: 0,
                               left: 0,
@@ -1175,7 +1351,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    // Tombol Tukar ke Kiri
                                     if (slotIdx > 0)
                                       GestureDetector(
                                         behavior: HitTestBehavior.opaque,
@@ -1198,7 +1373,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                                       ),
                                     ),
 
-                                    // Tombol Tukar ke Kanan
                                     if (slotIdx < _selectedImages.length - 1)
                                       GestureDetector(
                                         behavior: HitTestBehavior.opaque,
@@ -1215,7 +1389,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                               ),
                             ),
 
-                            // Tombol Hapus (Silang)
                             Positioned(
                               top: 3,
                               right: 3,
@@ -1237,7 +1410,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                       ),
                     );
 
-                    // Bayangan (Feedback) saat diseret (DIBUNGKUS IGNOREPOINTER AGAR TIDAK MENGHALANGI DROP TARGET)
                     final Widget feedbackWidget = IgnorePointer(
                       child: Material(
                         color: Colors.transparent,
@@ -1265,7 +1437,6 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
                       ),
                     );
 
-                    // [ADAPTIVE DRAGGABLE]: Di Web/PC langsung seret mouse, di Ponsel menggunakan long press
                     if (kIsWeb) {
                       return Draggable<int>(
                         data: slotIdx,
@@ -1292,7 +1463,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
               }
 
               return GestureDetector(
-                onTap: () => _pickImages(t),
+                onTap: () => _showImageSourcePicker(t, isIndo),
                 child: Container(
                   decoration: BoxDecoration(
                     color: const Color(0xFF141418),
@@ -1442,7 +1613,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
 //............................................................................//
 
 //No ke-5....................................................................//
-//SUBMIT LOGIC (PARSE RUPIAH BERSIH, MIN 4 FOTO & TOMBOL SUBMIT)             //
+//SUBMIT LOGIC (PARSE HARGA, STOK & CURRENCY MANDIRI KE ATRIBUT AI)           //
   Future<void> _submitCarProduct(String Function(String, String) t, bool isIndo) async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -1485,6 +1656,10 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
       );
 
       final double price = double.parse(_hargaController.text.replaceAll('.', '').trim());
+      final String currency = _currencyController.text.trim().toUpperCase().isNotEmpty
+          ? _currencyController.text.trim().toUpperCase()
+          : 'IDR';
+      final int stock = int.tryParse(_stokController.text.trim()) ?? 1;
       final String productTitle = carAttrs.summaryTitle;
 
       final String newProductId = _service.generateNewProductId(sellerId: sellerKey);
@@ -1498,6 +1673,7 @@ class _FormKendaraanState extends ConsumerState<FormKendaraan> {
 
       final String kapasitasMesin = _kapasitasMesinController.text.trim();
 
+      // [INTEGRASI TOTAL KE DESKRIPSI GEMINI AI DENGAN JUMLAH STOK & MATA UANG]:
       final String deskripsiRapi = isIndo
           ? '''
 === DATA UNIT KENDARAAN ===
@@ -1511,8 +1687,9 @@ Warna: ${_warnaController.text.trim()}
 Transmisi: $_selectedTransmisi
 Nomor Polisi: ${_nomorPolisiController.text.trim().toUpperCase().replaceAll(RegExp(r'\s'), '')}
 Status Pajak: ${_pajakOn ? "On" : "Off"}
+Jumlah Stok Tersedia: $stock Unit
 Surat-Surat: ${_suratSuratController.text.trim()}
-Harga Penawaran: Rp ${_hargaController.text.trim()}
+Harga Penawaran: $currency ${_hargaController.text.trim()}
 Lokasi Showroom: ${widget.seller.city} (${widget.seller.storeName})
 Catatan Tambahan: ${_keteranganController.text.trim().isNotEmpty ? _keteranganController.text.trim() : "Kondisi sangat mulus terawat, siap pakai."}
 '''.trim()
@@ -1528,15 +1705,18 @@ Color: ${_warnaController.text.trim()}
 Transmission: $_selectedTransmisi
 License Plate: ${_nomorPolisiController.text.trim().toUpperCase().replaceAll(RegExp(r'\s'), '')}
 Tax Status: ${_pajakOn ? "On" : "Off"}
+Available Stock: $stock Unit(s)
 Documents: ${_suratSuratController.text.trim()}
-Selling Price: Rp ${_hargaController.text.trim()}
+Selling Price: $currency ${_hargaController.text.trim()}
 Showroom Location: ${widget.seller.city} (${widget.seller.storeName})
 Additional Notes: ${_keteranganController.text.trim().isNotEmpty ? _keteranganController.text.trim() : "Very well maintained, ready to drive."}
 '''.trim();
 
       final Map<String, dynamic> attributesMap = carAttrs.toMap();
       attributesMap['jenis_kendaraan'] = _selectedJenisKendaraan;
-      attributesMap['kapasitas_mesin'] = kapasitasMesin; // [SINKRONISASI KE ATRIBUT FIRESTORE]
+      attributesMap['kapasitas_mesin'] = kapasitasMesin;
+      attributesMap['stok'] = stock; // [MATA UANG & STOK TERSIMPAN DI ATRIBUT]
+      attributesMap['currency'] = currency;
       attributesMap['deskripsi_produk'] = deskripsiRapi;
 
       final List<String> uploadedUrls = await _service.uploadProductImages(
